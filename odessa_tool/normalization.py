@@ -51,6 +51,18 @@ def _discover_local_variants_path() -> Path | None:
     return None
 
 
+@lru_cache(maxsize=1)
+def _strip_combining_table() -> dict[int, None]:
+    """Deletion table mapping every code point with a non-zero Unicode
+    combining class to ``None``, so ``str.translate`` strips exactly the
+    marks the previous per-character genexpr dropped. Built once lazily
+    (922 marks in this Python's Unicode DB); a pure function of the fixed
+    Unicode database, so it is a constant and is deliberately not wired
+    into tests/conftest.py's clear_memos (a constant cannot leak stale
+    state across tests)."""
+    return {cp: None for cp in range(0x110000) if unicodedata.combining(chr(cp))}
+
+
 @lru_cache(maxsize=2_000_000)
 def normalize_name(raw: str) -> str:
     """Lowercase, strip diacritics and punctuation, collapse whitespace.
@@ -73,12 +85,28 @@ def normalize_name(raw: str) -> str:
     LRU is a stack algorithm, so a larger bound can never yield a lower
     hit rate than a smaller one on the same access sequence -- the only
     cost is memory, and the measured peak RSS at the unbounded size
-    (~1.04GB) is what this bound is paying for."""
+    (~1.04GB) is what this bound is paying for.
+
+    Two cost-only changes (M090/S02, output byte-identical): an ASCII
+    fast-path skips NFKD + combining-strip entirely, because NFKD is the
+    identity on ASCII and no ASCII code point has a non-zero combining
+    class -- the per-character genexpr was the profile's ~42% hot loop.
+    The non-ASCII path uses ``str.translate`` with
+    :func:`_strip_combining_table`, a single C-level call replacing that
+    genexpr. The table is a constant (a pure function of the fixed Unicode
+    database), not a per-input memo, so it is deliberately absent from
+    ``tests/conftest.py``'s clear_memos -- there is no stale state to leak."""
     if not raw:
         return ""
-    decomposed = unicodedata.normalize("NFKD", raw)
-    without_marks = "".join(c for c in decomposed if not unicodedata.combining(c))
-    lowered = without_marks.lower()
+    if raw.isascii():
+        # ASCII fast path: NFKD is the identity on ASCII and no ASCII code
+        # point has a non-zero combining class, so the normalize + combining
+        # strip pass is pure overhead here (the ~42% hot loop of the M090
+        # profile). Skip both and go straight to lowercasing.
+        lowered = raw.lower()
+    else:
+        decomposed = unicodedata.normalize("NFKD", raw)
+        lowered = decomposed.translate(_strip_combining_table()).lower()
     cleaned = re.sub(r"[^a-z0-9\s]", "", lowered)
     return re.sub(r"\s+", " ", cleaned).strip()
 

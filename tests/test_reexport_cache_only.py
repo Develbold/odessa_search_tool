@@ -352,10 +352,11 @@ def test_full_crawl_fully_covered_completes_with_zero_live_requests(monkeypatch,
 # ----------------------------------------------------------------------
 
 class _FakeSession:
-    def __init__(self, hits=0, misses=0, sampled=0):
+    def __init__(self, hits=0, misses=0, sampled=0, recorded=None):
         self.cache_hit_count = hits
         self.cache_misses = misses
         self.missed_urls = [f"POST https://example.invalid/{i}" for i in range(sampled)]
+        self.misses_recorded = misses if recorded is None else recorded
 
 
 def _build_report(**overrides):
@@ -412,3 +413,238 @@ def test_report_json_written_by_main_carries_the_degraded_fields(monkeypatch, tm
     assert report["degraded"] is False
     assert report["misses_served"] == 0
     assert report["on_miss"] == "abort"
+
+
+# ----------------------------------------------------------------------
+# M092/S01: full miss recording. The replay used to keep only 20 samples on
+# stdout, so the budget-truncated tail of a real corpus could never be
+# healed. Every miss is now appended losslessly (method, url, params, data)
+# to a gitignored JSONL under BOTH miss policies, and the name-free report
+# carries the written count. The payloads never reach stdout or the report
+# (INV-05); the replay still writes nothing to the response cache.
+# ----------------------------------------------------------------------
+
+def _recording_session(tmp_path: Path, on_miss: str = "abort",
+                       name: str = "misses.jsonl"):
+    """A cache-only session that records to ``tmp_path/name``."""
+    path = tmp_path / name
+    _reexport._CacheOnlyReplaySession._record_misses_path = path
+    try:
+        session = _session(tmp_path, on_miss=on_miss)
+    finally:
+        _reexport._CacheOnlyReplaySession._record_misses_path = None
+    return session, path
+
+
+def _jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in
+            path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_every_miss_is_recorded_with_the_exact_payloads(tmp_path):
+    """GET params and POST data are recorded verbatim -- the payloads the
+    warmer must replay to derive a byte-identical cache key."""
+    session, path = _recording_session(tmp_path)
+    with pytest.raises(CacheMissError):
+        session.get("https://example.invalid/docs/a.txt", params={"page": "2"})
+    with pytest.raises(CacheMissError):
+        session.post(
+            "https://example.invalid/hsearch",
+            data={"sstring": "Wilhelm Gruneberg", "CATEGORY": "bessarabian"},
+        )
+    assert _jsonl(path) == [
+        {"method": "GET", "url": "https://example.invalid/docs/a.txt",
+         "params": {"page": "2"}, "data": None},
+        {"method": "POST", "url": "https://example.invalid/hsearch",
+         "params": None,
+         "data": {"sstring": "Wilhelm Gruneberg", "CATEGORY": "bessarabian"}},
+    ]
+    assert session.misses_recorded == 2
+    assert session.misses_recorded == session.cache_misses
+
+
+def test_recording_happens_under_both_miss_policies(tmp_path):
+    """Abort records then raises; empty404 records then serves the synthetic
+    404. A recorded miss is never answered from the cache in either case."""
+    abort_session, abort_path = _recording_session(
+        tmp_path / "abort", on_miss="abort", name="abort.jsonl")
+    with pytest.raises(CacheMissError):
+        abort_session.post("https://example.invalid/hsearch",
+                           data={"sstring": "Wilhelm Gruneberg"})
+    assert [row["method"] for row in _jsonl(abort_path)] == ["POST"]
+    assert abort_session.request_count == 0  # abort spends no budget slot
+
+    empty_session, empty_path = _recording_session(
+        tmp_path / "empty", on_miss="empty404", name="empty.jsonl")
+    resp = empty_session.post("https://example.invalid/hsearch",
+                              data={"sstring": "Wilhelm Gruneberg"})
+    assert resp.status_code == 404
+    assert [row["method"] for row in _jsonl(empty_path)] == ["POST"]
+    assert empty_session.misses_recorded == empty_session.cache_misses == 1
+
+
+def test_hits_are_not_recorded(tmp_path):
+    """Recording is a miss log: a served cache hit writes no line and leaves
+    the JSONL untouched."""
+    session, path = _recording_session(tmp_path, on_miss="empty404")
+    key = session._cache_key("POST", "https://example.invalid/hsearch",
+                             None, {"sstring": "Wilhelm Gruneberg"})
+    write_entry(session.config.cache_dir, key,
+                {"status_code": 200, "url": "https://example.invalid/hsearch",
+                 "text": "ok", "headers": {}, "request": {}})
+    resp = session.post("https://example.invalid/hsearch",
+                        data={"sstring": "Wilhelm Gruneberg"})
+    assert resp.status_code == 200
+    assert session.cache_hit_count == 1
+    assert session.misses_recorded == 0
+    assert not path.exists()  # nothing recorded, nothing created
+
+
+def test_the_replay_never_writes_the_cache(tmp_path):
+    """A miss is recorded, never healed: the cache directory is unchanged and
+    the same request misses again on the next attempt."""
+    session, path = _recording_session(tmp_path, on_miss="empty404")
+    cache_dir = session.config.cache_dir
+    before = sorted(p.name for p in cache_dir.rglob("*"))
+    session.post("https://example.invalid/hsearch",
+                 data={"sstring": "Wilhelm Gruneberg"})
+    assert sorted(p.name for p in cache_dir.rglob("*")) == before
+    session.post("https://example.invalid/hsearch",
+                 data={"sstring": "Wilhelm Gruneberg"})
+    assert session.cache_misses == 2 and session.cache_hit_count == 0
+    assert len(_jsonl(path)) == 2
+
+
+def test_recording_is_off_by_default(tmp_path):
+    """No --record-misses means no operator-state file and a 0 count."""
+    _reexport._CacheOnlyReplaySession._record_misses_path = None
+    session = _session(tmp_path, on_miss="abort")
+    with pytest.raises(CacheMissError):
+        session.get("https://example.invalid/docs/a.txt")
+    assert session.misses_recorded == 0
+    assert list(tmp_path.glob("*.jsonl")) == []
+
+
+def test_unwritable_record_path_fails_loudly_without_payloads(tmp_path):
+    """An unusable operator-state path is a loud MissRecordingError naming the
+    path and method/URL only -- never the POST body (INV-05)."""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    session, _ = _recording_session(tmp_path, on_miss="empty404",
+                                    name="blocker/misses.jsonl")
+    with pytest.raises(_reexport.MissRecordingError) as excinfo:
+        session.post("https://example.invalid/hsearch",
+                     data={"sstring": "Wilhelm Gruneberg"})
+    message = str(excinfo.value)
+    assert "misses.jsonl" in message
+    assert "example.invalid/hsearch" in message
+    assert "Wilhelm" not in message
+    assert session.misses_recorded == 0
+
+
+def test_main_refuses_a_record_path_it_cannot_create(monkeypatch, tmp_path):
+    """The pre-flight check fails before the crawl starts, so a replay never
+    wastes its wall time on recording it cannot keep."""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+
+    def _must_not_run(argv):  # pragma: no cover - asserted by not raising
+        raise AssertionError("the crawl must not start with an unusable record path")
+
+    monkeypatch.setattr(_reexport.cli, "main", _must_not_run)
+    rc = _reexport.main(_runner_args(
+        tmp_path, "--record-misses", str(blocker / "misses.jsonl")))
+    assert rc == 1
+
+
+def test_main_records_every_miss_and_reports_the_count(monkeypatch, tmp_path, capsys):
+    """Stubbed corpus, end to end through main(): the JSONL line count equals
+    cache_misses equals the report's misses_recorded, nothing is written to
+    the cache, and stdout + the report stay name-free."""
+    monkeypatch.setattr(crawl, "discover_form", _fake_discover_form)
+    out = tmp_path / "out"
+    cache = tmp_path / "cache"
+    misses = tmp_path / "misses.jsonl"
+    report_path = tmp_path / "provenance.json"
+    rc = _reexport.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--max-requests", "500",
+        "--output-dir", str(out), "--cache-dir", str(cache),
+        "--on-miss", "empty404",
+        "--record-misses", str(misses),
+        "--report-json", str(report_path),
+    ])
+    captured = capsys.readouterr()
+    assert rc == 0  # the degraded replay completes
+
+    rows = _jsonl(misses)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert len(rows) >= 1
+    assert report["cache_misses"] == len(rows)
+    assert report["misses_recorded"] == len(rows)
+    assert report["degraded"] is True
+    assert f"misses_recorded={len(rows)}" in captured.out
+
+    # Every line is one exact request payload (method + url, params/data as
+    # received) and the cache directory gained nothing.
+    assert {row["method"] for row in rows} <= {"GET", "POST"}
+    for row in rows:
+        assert set(row) == {"method", "url", "params", "data"}
+        assert row["url"].startswith("https://example.invalid/")
+    assert list(cache.rglob("*")) == []
+
+    # INV-05: the searched name appears only in the operator-state JSONL.
+    # The runner's OWN provenance lines are name-free; two pre-existing
+    # surfaces still echo the operator's export basename (the engine's crawl
+    # log and the echoed "Wrote review ..." lines), which is runtime output,
+    # never a tracked file. The report is name-free in full.
+    assert any("Gruneberg" in json.dumps(row) for row in rows)
+    own = [line for line in captured.out.splitlines()
+           if line.startswith("reexport_cache_only:") and any(
+               token in line for token in (
+                   "exit=", "cache_hits=", "misses_recorded=", "search log",
+                   "MISS ", "report json written", "ABORTED"))]
+    assert own  # the runner did print its own provenance
+    assert "Gruneberg" not in "\n".join(own)
+    assert "Gruneberg" not in report_path.read_text(encoding="utf-8")
+
+
+def test_aborted_run_writes_the_report_and_the_misses_so_far(monkeypatch, tmp_path):
+    """An --on-miss abort run writes both artifacts: the report explains the
+    abort and the JSONL keeps the miss the run stopped on."""
+    monkeypatch.setattr(crawl, "discover_form", _fake_discover_form)
+    out = tmp_path / "out"
+    cache = tmp_path / "cache"
+    misses = tmp_path / "misses.jsonl"
+    report_path = tmp_path / "provenance.json"
+    rc = _reexport.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--max-requests", "2",
+        "--output-dir", str(out), "--cache-dir", str(cache),
+        "--on-miss", "abort",
+        "--record-misses", str(misses),
+        "--report-json", str(report_path),
+    ])
+    assert rc == 1
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    rows = _jsonl(misses)
+    assert report["aborted"] is True
+    assert report["cache_misses"] == len(rows) == 1
+    assert report["misses_recorded"] == 1
+    assert report["misses_served"] == 0  # the aborting miss was never answered
+    assert rows[0]["method"] == "POST"
+    assert "Gruneberg" not in report_path.read_text(encoding="utf-8")
+
+
+def test_build_report_carries_misses_recorded():
+    report = _build_report(
+        session=_FakeSession(hits=4, misses=3, sampled=3), on_miss="empty404")
+    assert report["misses_recorded"] == 3
+    assert report["misses_recorded"] == report["cache_misses"]
+    # Recording off: the count is 0 while the miss count stays truthful.
+    assert _build_report(session=_FakeSession(misses=2, recorded=0))[
+        "misses_recorded"] == 0
+    # No session at all: no count, exactly like the other counts.
+    assert _build_report(session=None)["misses_recorded"] is None

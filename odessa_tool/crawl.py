@@ -1539,6 +1539,41 @@ def _register_father_cell_generation_resolution(
     ), candidates
 
 
+def _has_stale_father_generation_edge(
+    graph: PersonGraph,
+    child_given: str,
+    child_surname: str,
+    selected_father: Person | None,
+    candidates: tuple[Person, ...],
+    variant_table: VariantTable,
+) -> bool:
+    """Does any same-named child identity already record a parent-child edge
+    from a DIFFERENT generation of the selected father? (M091/S03)
+
+    This is the pure-read predicate behind both the repair itself
+    (``_withhold_stale_father_generation_edges``) and the primary-site guard
+    above: a generation-correcting row that is actually correcting an earlier
+    wrong-generation attachment must keep its child on that existing
+    identity, while one that merely has several same-named candidates (no
+    stale edge to repair) can hand the statement pair to the primary site.
+    The row's candidates all share one canonical name, so a recorded parent
+    id among them that is not the selected father IS the stale generation.
+    Nothing is minted or mutated; absent candidates or a selected father
+    outside them read False (absence of evidence)."""
+    if selected_father is None or not candidates:
+        return False
+    candidate_ids = {candidate.id for candidate in candidates}
+    if selected_father.id not in candidate_ids:
+        return False
+    for child in graph.existing_identities(
+        child_given, child_surname, variant_table,
+    ):
+        for parent_id in graph.parents_of(child.id):
+            if parent_id != selected_father.id and parent_id in candidate_ids:
+                return True
+    return False
+
+
 def _withhold_stale_father_generation_edges(
     graph: PersonGraph,
     child: Person,
@@ -3923,6 +3958,15 @@ def process_search_hit(
             mother_cell_side = "co_parent"
         mother_withhold_code: str | None = None
         mother_withhold_reason: str | None = None
+        # M091/S03: a register row's co-parent cell can be POSITIVELY rejected
+        # by the couple-first rule (unreconciled spelling, grandmother, an
+        # impossible childbearing window).  The id pair already drops such a
+        # cell (``co_parent_person`` is None); the statement pair must drop it
+        # too, because the row's rejected reading is not this couple's stated
+        # family and must never drive a parent-pair split (the existing
+        # ``mother_withhold_reason``/``father_withhold_reason`` resolver gating
+        # encodes the same rule for the fact's own parent side).
+        co_parent_cell_withheld = False
         mother_person: Person | None = None
         father_withhold_code: str | None = None
         father_withhold_reason: str | None = None
@@ -4064,11 +4108,13 @@ def process_search_hit(
                 parent_person = mother_person
                 mother_withhold_code = mother_code
                 mother_withhold_reason = mother_reason
+                co_parent_cell_withheld = father_withhold_code is not None
             else:
                 # The father-side fact builds no mother edge; a withheld
                 # mother cell is simply not offered as a co-parent pair
                 # (never minted as a fresh identity from a bare spelling).
                 co_parent_person = mother_person if mother_code is None else None
+                co_parent_cell_withheld = mother_code is not None
                 if second_family_shape and father_withhold_reason is None:
                     # A distinct second family of the same-named father: the
                     # father cell cannot be honoured on its own either.
@@ -4109,6 +4155,84 @@ def process_search_hit(
             and co_parent_person.id != parent_person.id
         ):
             fact_parent_pair_ids = tuple(sorted({parent_person.id, co_parent_person.id}))
+        # M091/S02: the row's own reading of its two parent cells, as
+        # comparable statements (canonical name + the ROW's stated birth
+        # year/place -- never the D074 record-context fallback, which is
+        # identity-routing metadata rather than what the row states). The
+        # split comparison below is statement-vs-statement whenever both
+        # sides are complete; fewer than two matchable cells is never a
+        # pair, so None keeps the pre-M042 single-parent fallback exactly.
+        #
+        # Assembled HERE -- before the primary child-identity-suffix
+        # computation -- so the primary resolver call sees the same complete
+        # record contract as the third-parent-rejection split below.
+        fact_parent_pair_statements = None
+        if (
+            pcf.co_parent_name
+            and parent_person is not None
+            and not co_parent_cell_withheld
+            and mother_withhold_reason is None
+            and father_withhold_reason is None
+        ):
+            co_parent_given, co_parent_surname = split_full_name(pcf.co_parent_name)
+            pair_statements = tuple(
+                statement for statement in (
+                    build_parent_statement(
+                        parent_given, parent_surname,
+                        pcf.parent_birth_year, pcf.parent_birth_place,
+                        variant_table,
+                    ),
+                    build_parent_statement(
+                        co_parent_given, co_parent_surname,
+                        pcf.co_parent_birth_year, pcf.co_parent_birth_place,
+                        variant_table,
+                    ),
+                )
+                if statement is not None
+            )
+            if len(pair_statements) >= 2:
+                fact_parent_pair_statements = pair_statements
+        # M091/S02: the row's parent PAIR belongs to the primary
+        # child-identity computation below, so that one row's father-side and
+        # mother-side facts resolve to ONE shared child identity (the
+        # pair-atomic gate in the resolver). The single exception is a row
+        # whose mother cell had to pick the father's generation among
+        # same-named identities (M050/S04): that row CORRECTS an earlier
+        # attachment, and its repair -- withhold the stale same-named father
+        # edge and the mother edge of the stale couple, then link this row's
+        # pair -- needs the child to stay on the identity it already has.
+        # Handing the RESOLVED-ID pair to the primary call there can mint a
+        # duplicate same-named child instead of repairing one (INV-02), so
+        # that half stays withheld for every generation-correcting row.
+        #
+        # M091/S03: the row's STATEMENT pair is different -- it is symmetric
+        # and name-derived (both facts carry the same two parent-cell
+        # names), so it cannot depend on which side's co-parent cell resolved
+        # into an id. It reaches the primary site for a generation-correcting
+        # row, so both facts of the row resolve to the SAME child identity
+        # (the statement-atomic gate in the resolver) instead of each taking
+        # the historic single-parent path.
+        #
+        # A row that is actually REPAIRING an existing wrong-generation
+        # attachment is the one case where the statement pair must stay
+        # withheld: once the earlier couple is complete on the child, the
+        # statement-atomic gate would split that pair onto a fresh node and
+        # leave the stale one in place -- a duplicate same-named child, not a
+        # repair (INV-02). The predicate reads the child identities already
+        # carrying an edge from another generation of the selected father;
+        # the repair below then moves the pair onto the identity it already
+        # owns, exactly as before this slice.
+        corrects_stale_father_generation = _has_stale_father_generation_edge(
+            graph, child_given, child_surname, father_person,
+            father_generation_candidates, variant_table,
+        )
+        primary_parent_pair_ids: tuple[str, ...] | None = None
+        primary_parent_pair_statements = (
+            None if corrects_stale_father_generation
+            else fact_parent_pair_statements
+        )
+        if not father_generation_candidates:
+            primary_parent_pair_ids = fact_parent_pair_ids
         # child_identity_suffix (set when this child shares a name
         # with the husband/wife/a grandparent in this same sheet)
         # keeps them a distinct Person here even though parent_person
@@ -4128,25 +4252,55 @@ def process_search_hit(
                 pcf.child_birth_year, pcf.child_birth_place,
                 pcf.child_identity_suffix,
             )
-        child_identity_suffix = (
-            pcf_extraction_suffix
-            or graph.resolve_identity_suffix(
-                child_given, child_surname, variant_table, child_birth_year, child_birth_place,
-                # M064/S03: the same source-less mint guard for the child side.
-                source_less=_fact_carries_no_source_document(pcf.document_url),
-            )
-            or (
-                graph.resolve_child_identity_suffix_for_parent_conflict(
-                    child_given, child_surname, variant_table, parent_person.id,
-                    child_birth_year, child_birth_place,
-                )
-                # A withheld parent cell is known NOT to be this child's
-                # parent, so it must never drive a parent-conflict split.
-                if parent_person is not None and mother_withhold_reason is None
-                and father_withhold_reason is None
-                else None
-            )
+        # A withheld parent cell is known NOT to be this child's parent, so
+        # it must never drive a parent-conflict split. Resolved only when the
+        # two suffix sources above are absent, exactly as the former
+        # ``or``-chain short-circuit did -- it is a pure read of graph state.
+        primary_child_suffix = pcf_extraction_suffix or graph.resolve_identity_suffix(
+            child_given, child_surname, variant_table, child_birth_year, child_birth_place,
+            # M064/S03: the same source-less mint guard for the child side.
+            source_less=_fact_carries_no_source_document(pcf.document_url),
         )
+        parent_conflict_suffix = None
+        if (
+            primary_child_suffix is None
+            and parent_person is not None
+            and mother_withhold_reason is None
+            and father_withhold_reason is None
+        ):
+            parent_conflict_suffix = graph.resolve_child_identity_suffix_for_parent_conflict(
+                child_given, child_surname, variant_table, parent_person.id,
+                child_birth_year, child_birth_place,
+                parent_pair_ids=primary_parent_pair_ids,
+                parent_pair_statements=primary_parent_pair_statements,
+            )
+            # M091/S02: the primary pair-aware split is a decision about a
+            # person's identity, so it is reviewable in the run log exactly
+            # like the third-parent-rejection split below -- one line per new
+            # pair identity, naming the pair's size rather than its people.
+            # M091/S03: a split reached with the statement pair alone (a
+            # generation-correcting row keeps the resolved-id pair withheld)
+            # logs the same way, stating the symmetric pair's size instead.
+            if parent_conflict_suffix is not None:
+                if primary_parent_pair_ids is not None:
+                    logger.info(
+                        "[depth %d] Parent pair on %s splits child %s onto its own "
+                        "identity: the record states a different parent pair (%d ids) "
+                        "than the recorded couple; both parent-side facts of the row "
+                        "share this identity.",
+                        depth, document_url, pcf.child_name,
+                        len(primary_parent_pair_ids),
+                    )
+                elif primary_parent_pair_statements is not None:
+                    logger.info(
+                        "[depth %d] Parent pair on %s splits child %s onto its own "
+                        "identity: the record states a different parent pair (%d "
+                        "statements) than the recorded couple; both parent-side "
+                        "facts of the row share this identity.",
+                        depth, document_url, pcf.child_name,
+                        len(primary_parent_pair_statements),
+                    )
+        child_identity_suffix = primary_child_suffix or parent_conflict_suffix
         # Both parent-side facts of one family sheet must mint the SAME
         # child identity. The normal child suffix above can route one side
         # to its stated birth place (when the graph's default identity under
@@ -4478,33 +4632,6 @@ def process_search_hit(
                         fact_parent_pair_ids = tuple(sorted({parent_person.id, co_parent_person.id}))
                     violation = None
 
-        # M068/S02: the row's own reading of its two parent cells, as
-        # comparable statements (canonical name + the ROW's stated birth
-        # year/place -- never the D074 record-context fallback, which is
-        # identity-routing metadata rather than what the row states). The
-        # split comparison below is statement-vs-statement whenever both
-        # sides are complete; fewer than two matchable cells is never a
-        # pair, so None keeps the pre-M042 single-parent fallback exactly.
-        fact_parent_pair_statements = None
-        if pcf.co_parent_name:
-            co_parent_given, co_parent_surname = split_full_name(pcf.co_parent_name)
-            pair_statements = tuple(
-                statement for statement in (
-                    build_parent_statement(
-                        parent_given, parent_surname,
-                        pcf.parent_birth_year, pcf.parent_birth_place,
-                        variant_table,
-                    ),
-                    build_parent_statement(
-                        co_parent_given, co_parent_surname,
-                        pcf.co_parent_birth_year, pcf.co_parent_birth_place,
-                        variant_table,
-                    ),
-                )
-                if statement is not None
-            )
-            if len(pair_statements) >= 2:
-                fact_parent_pair_statements = pair_statements
         # M042/S04 (D1 third parent): before the structural gate rejects a
         # 3rd distinct parent, compare the recorded parent set with the
         # fact's own parent PAIR. A provably different pair splits the child

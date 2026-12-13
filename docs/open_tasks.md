@@ -782,13 +782,24 @@ either a small code-confirmed fix or a strict-xfail reproduction plus
 mutation proof filed in this section; no gap surfaced, so nothing was
 filed.
 
-**Triage note for the S06 T01 data-file addition:** the Schimke and Vennried
-surnames entered `odessa_tool/data/name_variants.json` `surname_groups` as
-real load-bearing matching data (canonical spelling first) -- the identity
-fix R030 asked for -- and are referenced in tests only via the module
-constants in `tests/test_crawl_surname_variants.py` (one occurrence per
-line, built into non-row-shaped document text at runtime), so no row shape
-containing them is committed. The authoritative watchlist confirmation is
+**Triage note for the S06 T01 data-file addition:** the `Schimke` /
+`Vennried` group in `odessa_tool/data/name_variants.json` `surname_groups`
+is an INV-05 **alias**, not the corpus spelling. The real second spelling
+was removed from tracked history by the M059/M060 rewrite; the shipped
+alias exists only to keep the variant mechanism and its tests guarded, and
+`Vennried` does not occur in the fetched corpus at all. The operator's real
+spelling pair is supplied at run time by the gitignored
+`.odessa_variants.local.json` override (merged onto the shipped groups by
+`load_variant_table`; first entry canonical), so no real surname enters
+tracked history. The same applies to the M060/S06 umlaut group
+(`Ahlstift` / `Ahldamm`): both shipped entries are synthetic aliases, and
+the operator's real umlaut pair likewise lives only in the local override.
+A crawl without that override splits both real pairs, which is why the
+local file is operator state, not an optional extra. The shipped names are
+referenced in tests only via one-per-line module constants in
+`tests/test_crawl_surname_variants.py`, built into non-row-shaped document
+text at runtime, so no row shape containing them is committed. The
+authoritative watchlist confirmation is
 the scan on the watchlist-bearing main checkout (operator step, the
 documented MEM015 pattern): in worktrees the INV-05 tree scan loud-skips
 because the uncommitted watchlist is absent there.
@@ -12449,3 +12460,639 @@ paired test with two genuinely different same-named children of one
 couple asserts they stay split; a corpus replay compares
 individual/family counts and the same-`_STID` duplicate census before
 and after.
+
+## 105. M090/S01 measured record: format-detection memo collapse on the warm cache (2026-12-09)
+
+`scripts/measure_detection_memo.py` replays a bounded cache-only crawl
+in-process (no live request is structurally possible) and reads the two
+new detection memos' `cache_info()` before exit. On the warm
+`.odessa_cache`, a depth-1 replay measured 1,125 satellite-chain misses
+(distinct detections) against 770 hits (redundant subject-document
+detections collapsed), a 1.68x collapse; the registry-core memo measured
+1,125 misses and 1,039 hits, 1.92x. The replay's search gate skips 16
+uncached query forms: the warm cache holds one name order per
+(name, category), while the current engine issues both exact orders plus
+the proximity form, a warm-cache shape difference recorded here so a
+future full replay is not mistaken for a bug. Counts only; no names.
+
+## 106. M091/S01 measured record: the register parent-pair scatter reproduces on a warm-cache full-crawl replay (2026-12-10)
+
+`scripts/report_identity_defects.py` counter 19
+(`parent_pair_scatter_pairs`, added in M091/S01 T01) counts the shape
+section 104 asks to repair: two exported identities that share one
+non-empty content stable id, one carrying only a register father edge and
+the other only a register mother edge, with both parent-child edges citing
+the same non-empty `document_url` -- the record's couple distributed
+across two nodes instead of one.
+
+**The replay.** `scripts/reexport_cache_only.py` re-ran the full crawl for
+this milestone's pinned review subject under its cache-only sentinel
+session (a live request is structurally impossible), tree-search depth 2,
+5 generations up, request budget 5,000, `--on-miss empty404` and
+`--report-json` into a fresh gitignored export directory
+(`odessa_results/M091_replay`; the subject arrives only as runtime
+arguments and the export directory is gitignored -- INV-05). Provenance
+from the run's own report JSON:
+
+| field | value |
+| --- | --- |
+| `cache_hits` | 22764 |
+| `cache_misses` | 5049 |
+| `misses_served` | 5049 |
+| `live_requests` | 0 |
+| `search_log_live_request_lines` | 0 |
+| `degraded` | true |
+| `aborted` | false |
+
+So the replay is complete-but-degraded: every budget-consuming request was
+a cache miss answered by the 404-like empty response, never a live fetch.
+The run's search log records 22,764 `(cached)` lines and zero
+`GET  #N`/`POST #N` live-request lines, which is the zero-live-request
+confirmation read from the log rather than asserted.
+
+**Why the misses.** The warm `.odessa_cache` holds 61,453 cached POST
+search entries covering 3,988 distinct searched names, and their
+`sstring` query shapes are 38,774 plain two-token queries and 22,679
+proximity (`w/175`) queries -- the current engine's two exact name orders
+plus the proximity form (section 105). The replay's crawl reached names
+the warm cache never searched (the crawl's search order depends on the
+graph it has already discovered, so a fresh replay walks a partially
+different name set), and each miss costs a budget slot exactly as a live
+request would. The budget therefore ran out mid-queue -- the log's
+`Request budget exhausted while searching for ...; finishing this
+person's search before stopping` -- at 5,048 used requests and an export
+of 11,075 people / 30,239 relationships, rather than the warm run's full
+shape. This is the documented `--on-miss empty404` trade-off, not a
+countermeasure failure: the degraded flag is produced by the runner, and
+the export is never presented above as a clean replay.
+
+**The scatter, measured in that degraded export** (`python
+scripts/report_identity_defects.py --export-dir odessa_results/M091_replay`,
+exit 0):
+
+```
+parent_pair_scatter_pairs 25 of 256 pairs
+parent_pair_scatter_refusals: stable_id_empty=0 direct_edge=0 both_parents_one_node=96 non_complementary=130 different_document=5
+```
+
+The counted pairs' stable-id digests (sha1 prefix, 12 hex chars, sorted;
+the report's `parent_pair_scatter_digests:` line verbatim):
+
+```
+02c5bc5b8f50 2cd77197ac84 3aba634ddbb9 3c53cf9b4c97 4528fbd991c6
+455becc4d83f 536dcfd650df 57af4363a6f1 6351e5baffeb 683e7e6c05bf
+7cbca396309d 89b76607fd4c 8c56c652e510 8ddeb14da3ff a4e13bcde218
+af752a7018fb c7c748024879 c7dbb52dd7a2 cd742ba3891f d5163af0b6de
+dc5e08af55f5 ddb46a5d63bc ddba6b9e6dcf eef776140b94 fe0f4d6994b3
+```
+
+Fifteen of these 25 digests also appear among the 44 distinct digests the
+same counter reports on the operator's earlier stored export of the same
+corpus (45 counted pairs there, over 44 distinct stable ids) -- the
+scatter is the same defect shape in both exports, not a replay artifact,
+and the replay reproduces a subset rather than the whole because its
+degraded export is smaller.
+
+**What this buys.** Section 104's post-crawl repair now has a repeatable,
+name-free reproduction: a warm-cache replay of the pinned review export
+plus counter 19's count, refusal split and stable-id digest set. The
+repair's acceptance test is exactly these numbers (a full export must go
+from 25+ counted pairs to zero, with the
+`both_parents_one_node`/`non_complementary`/`different_document` refusals
+unchanged), which is what M091/S02-S03 build on. Counts and digests only;
+no names, places, urls or document text.
+
+## 107. M091/S01 traced record: the diverging child-resolution site is the per-fact single-parent call (2026-12-10)
+
+Section 106 pins the scatter's reproduction; this section pins **where a
+record's parent couple stops being a pair** on its way into the graph, so
+M091/S02-S03 can change one site instead of guessing. Everything below is
+code shape and counts -- no name, place, url or document text (INV-05).
+
+**The fact path.** `registers.register_candidates` emits two
+`ParentChildFact` objects per parsed register row, one father-side and one
+mother-side, and each fact carries the row's `co_parent_name` (the
+opposite column), `parent_sex` (`"M"` / `"F"`), `parent_cell_only` and
+`parent_cell_origin="register"`. Two register layouts do this from a
+per-row two-element loop (REG-FM's separate Father/Mother columns and
+REG-P's packed Parents column), so every parsed row yields both halves of
+the couple as separate facts. `tests/test_m091_resolution_site.py` pins
+both loops (loop count, one father side + one mother side, both parent
+sexes stated, `co_parent_name` on each emitted fact) from source, not
+line numbers.
+
+**The divergence.** `crawl.process_search_hit` calls
+`PersonGraph.resolve_child_identity_suffix_for_parent_conflict` at three
+sites, and only one of them knows the fact's parent pair:
+
+| call site (shape) | `parent_pair_ids` | `parent_pair_statements` | role |
+| --- | --- | --- | --- |
+| family-sheet child suffix | absent | absent | per-fact, single parent id |
+| primary child-identity-suffix computation | absent | absent | per-fact, single parent id |
+| third-parent-rejection split | **passed** | **passed** | pair-aware |
+
+The primary child-suffix computation resolves each father-side and each
+mother-side fact *independently*, passing only `parent_person.id` for the
+fact currently being processed. The record's pair is assembled
+(`fact_parent_pair_ids`, `fact_parent_pair_statements`) but reachable only
+at the third-parent-rejection split, which runs after a structural gate
+has already flagged a violation. So two facts of one row can take
+different identity-suffix decisions -- one routed onto the default
+identity that already holds the father-side parent, the other minting or
+reusing a different identity for the mother side -- which is exactly the
+exported shape counter 19 reports (two identities, one stable id, one
+father edge on A and one mother edge on B, same document).
+
+**Pinned by.** `tests/test_m091_resolution_site.py` (8 tests: 4 source
+pins plus 4 negative-shape guards; AST / `inspect` based, no line
+numbers): the resolver still accepts
+`parent_pair_ids` / `parent_pair_statements`; `crawl.py` has at least one
+pair-aware and at least one single-parent call site; the sole pair-aware
+site is under the `third_parent_rejection` guard (so it is not the primary
+computation); `registers.register_candidates` emits both a father and a
+mother fact per row with `co_parent_name`. Measured shape at pin time:
+3 resolver call sites (1 pair-aware, 2 single-parent), 2 per-row register
+parent loops.
+
+**S02/S03 target.** Make the record's parent pair available to the primary
+child-identity-suffix computation -- either by feeding
+`fact_parent_pair_ids` / `fact_parent_pair_statements` into both per-fact
+resolver calls, or by resolving the row's two facts once as a pair and
+sharing one suffix -- then prove it against section 106's acceptance
+numbers (25+ counted pairs to zero, with the refusal buckets unchanged).
+Counts and identifiers only; no names, places, urls or document text.
+
+## 108. M091/S02 measured record: the pair-atomic primary site moves the scatter 25 -> 22, not to zero (2026-12-10)
+
+S02 fed the register row's parent pair into the primary
+child-identity-suffix computation (section 107's middle table row) and made
+the resolver's entry gate pair-aware, so one row's father-side and
+mother-side facts reach the same pair-keyed decision when the pair is
+complete. This section records what that did to counter 19 on the same
+warm-cache replay as section 106. **It did not reach the acceptance target
+(0): the census still counts 22 pairs of 270.**
+
+**The replay.** Same shape as section 106 -- `scripts/reexport_cache_only.py`
+for the same pinned review subject, tree-search depth 2, 5 generations up,
+budget 5,000, `--on-miss empty404`, into a fresh gitignored export
+directory (`odessa_results/M091_replay_s02`; subject only as runtime args,
+INV-05), provenance via `--report-json`. Report JSON is byte-identical in
+its counters to section 106's run (same traversal, same cache):
+
+| field | value |
+| --- | --- |
+| `cache_hits` | 22764 |
+| `cache_misses` | 5049 |
+| `misses_served` | 5049 |
+| `live_requests` | 0 |
+| `search_log_live_request_lines` | 0 |
+| `degraded` | true |
+| `aborted` | false |
+
+Export shape: 11,114 people / 30,152 relationships (section 106's degraded
+export: 11,075 / 30,239), 5,048 budget slots used. Complete-but-degraded,
+never a clean replay.
+
+**Counter 19 before/after** (`scripts/report_identity_defects.py
+--export-dir odessa_results/M091_replay_s02`, exit 0):
+
+| measure | S01 baseline (section 106) | S02 (this run) |
+| --- | --- | --- |
+| `parent_pair_scatter_pairs` | 25 of 256 | **22 of 270** |
+| `both_parents_one_node` | 96 | 133 |
+| `non_complementary` | 130 | 111 |
+| `different_document` | 5 | 4 |
+| `stable_id_empty` / `direct_edge` | 0 / 0 | 0 / 0 |
+| people / relationships | 11,075 / 30,239 | 11,114 / 30,152 |
+
+Digest set diff against section 106 (sha1 prefixes, sorted): four baseline
+digests are gone (683e7e6c05bf, 89b76607fd4c, af752a7018fb, ddba6b9e6dcf),
+one new digest appears (ac76cf9b7dcc), and the other 21 carried over. So
+the primary-site pair contract repaired part of the surface and perturbed
+the rest -- the population itself moved (256 -> 270 pairs) because the
+export shape changed, so the buckets are not a strict subset/superset
+comparison.
+
+**Residual.** 22 counted pairs survive with exactly the shape the counter
+documents: one register father edge on one node, one register mother edge
+on a same-identity sibling node, both citing the same document. Section
+107's third call site -- the family-sheet child suffix in the
+`person_facts`/`children_parents` path -- is still single-parent and is the
+remaining pair-blind site; S02's scope deliberately left it (planned for
+S03). The acceptance target for the slice is therefore NOT met by S02
+alone: the before/after is 25 -> 22, and a further site (or the record's
+pair arriving on that path) is required to reach zero. Counts and digests
+only; no names, places, urls or document text.
+
+## 109. M091/S02 traced record: counter 19 is a pcf surface, and only 4 of its pairs are register-backed (2026-12-10)
+
+Section 108 left the S02 residual at 22 of 270 counted pairs with no
+diagnosis. This section pins what those 22 actually are, with a new
+instrument rather than an inference, and changes the milestone's
+acceptance reading. Counts, class names and digests only (INV-05).
+
+**The instrument.** `scripts/report_identity_defects.py` counter 20,
+`parent_pair_scatter_register_pairs`, is the register-backed SPLIT of
+counter 19. Counter 19 classifies a pair from the export CSV alone and
+therefore cannot say which parser produced an edge: every parent-child
+fact routed through `crawl.process_search_hit` stamps
+`pattern_name="family_sheet_parent_child_fact"`, whether the fact came
+from a register parent cell or from a family sheet. Counter 20 reads the
+pair's shared document out of the `<base>_review_documents` store that
+sits beside the export and asks the crawl's own class detector,
+`registers.is_columnar_register` (D053), plus the three row parsers
+(REG-FM `_parse_rows`, MARR `_parse_marr_rows`, REG-P
+`_parse_reg_p_rows`). Only a document that passes the class test AND
+yields a row is `register_table`, the one class counted as
+register-backed: without a parsed row, no register parent-cell fact can
+exist, so a zero is a proof and not an assumption. The other classes are
+`register_table_no_rows`, `no_register_table`, `document_absent` and
+`no_document_store`; the full histogram always prints, so a zero is
+explained. A header-based test would be wrong here: REG-P packs both
+parents into one `Parents` column and carries no Father/Mother header,
+so the header scan calls a REG-P register a non-register.
+
+**Before/after on the two M091 replays** (same export dirs as sections
+106 and 108):
+
+| measure | S01 baseline | S02 |
+| --- | --- | --- |
+| `parent_pair_scatter_pairs` | 25 of 256 | 22 of 270 |
+| `parent_pair_scatter_register_pairs` | **4 of 25** | **4 of 22** |
+| document classes | `register_table=4 no_register_table=21` | `register_table=4 no_register_table=18` |
+| register-backed digests | `3c53cf9b4c97 455becc4d83f 6351e5baffeb 7cbca396309d` | identical |
+
+So the S02 pair-atomic work moved three **non-register** pairs out of the
+counted set and changed **no register-backed pair at all**: the four
+register-backed digests are byte-identical before and after. The
+slice's zero target was measured on a population that is 82% family-sheet
+documents, which is why S02 could not reach it.
+
+**Which site each residual belongs to.** An instrumented cache-only
+replay (a temporary monkeypatch around `PersonGraph.add_relationship` and
+the resolver, ids hashed, no names logged; the export it produced reads
+identically -- 22 of 270, 4 register-backed) recorded every resolver
+call with its caller site:
+
+| resolver site | calls | returned a suffix |
+| --- | --- | --- |
+| `process_search_hit:3339` -- family-sheet child suffix (single-parent) | 22,050 | 271 |
+| `process_search_hit:4177` -- primary child-identity site (pair-aware since S02) | 17,973 | 2,056 |
+| `process_search_hit:4536` -- third-parent-rejection split (pair-aware) | 1,840 | 1,035 |
+
+Complete-pair calls at the primary site split as
+`gap=False recorded=2 statements=2` -> 6,438 merges, `gap=True recorded=2`
+-> 1,681 splits / 717 merges, and 65 calls where the **id pair is complete
+but the statement pair is not**, which fall to the node-id/name-keyed
+suffix instead of the statement digest. That last group, plus rows T02
+exempted on the generation-correcting path and rows whose co-parent cell
+never resolved into the pair, is where a row's two facts can still reach
+two different suffix vocabularies -- the live residual mechanism. A pure
+graph-state-drift reading is weaker: all 22 counted pairs have identical
+names, birth years and birth places on both nodes.
+
+**Acceptance reading from here.** Counter 19 stays as it is (its
+population and refusals are pinned and unchanged, and the new tests assert
+counter 20 is a split, not a rescore). The register surface S02 owns is
+`parent_pair_scatter_register_pairs`, and it did not improve -- the
+remaining work is four register-backed pairs plus a decision about whether
+counter 19's family-sheet majority is a separate defect. S03's acceptance
+should be stated against the split, with `3c53cf9b4c97 455becc4d83f
+6351e5baffeb 7cbca396309d` as the register target and the
+`no_register_table` majority recorded as its own open surface.
+
+## 110. M091/S02 measured record: the verdict-ground-truth gate is revalidated after the pair-atomic engine change (2026-12-11)
+
+S02's pair-atomic child-identity resolution (sections 108-109) is an engine
+traversal change, so the corpus-gated verdict-ground-truth gate had to be
+revalidated. On the pre-warm tree the gate red *before* any correctness
+count was evaluated: its zero-request replay reached one cache-uncovered
+request (a `POST` search, 9,697 cache hits, 1 miss, 0 live requests,
+`exit=1`, raising-sentinel session), so the floor/baseline contract was
+UNVERIFIED, not disproven. The uncovered request belonged to a single
+subject-level search (a depth-5 descendant) that the pair-atomic traversal
+now reaches and the warming run had never searched; the reviewed sidecar's
+15 live person recalls were already fully covered by the warm cache. This
+is the "at least one subject-level search" traversal delta the engine change
+introduced.
+
+**Warm step.** An operator-consented live crawl with the gate's exact pinned
+shape (tree-search depth 1, 5 generations up, budget 5,000,
+`--no-alternate-surname-search`, `--no-derive-child-search-subjects`,
+placeholder contact; subject only as runtime args) issued exactly **48 live
+requests** -- the 48 name orders (16 categories x 3 query forms) of that one
+subject -- with **11,425 cache hits**, no request failure, `exit=0`. The
+shared warm cache is the gitignored `.odessa_cache`; no tracked artifact
+changed.
+
+**Revalidated gate.** The replay then completed with zero live requests in
+its own search log (**0 live-request lines, 11,473 cache hits**) and the
+contract holds:
+
+| measure | value |
+| --- | --- |
+| `corpus_id` | `53621d352da2` (matches the golden) |
+| `correct_lost` (floor) | **0** |
+| `correct_found` | **6,996** (pinned floor 751) |
+| `correct_total` | 6,996 = found + lost + not-evaluable |
+| `recalls_found + recalls_open_work` | 15 + 0 = **15** = `recalls_total` |
+| `incorrect_reported` | 17 |
+| `warnings_correct` / `warnings_incorrect` | 104 / 24 |
+| `unknown_facts` | 68 (not pinned; review-sidecar drift) |
+
+The revalidated floor is therefore unchanged at `correct_lost == 0`, with
+the no-regression floor satisfied at 6,996 found.
+
+**Corpus growth is recorded, not re-baselined.** The reviewed sidecar now
+judges 6,996 correct facts and 15 live person recalls (2026-11-23 golden:
+751 correct, 13 recalls) under the same `corpus_id` -- the review-sidecar
+set has expanded since the golden was recorded, so the pinned 751 floor is
+now much weaker than the reviewed corpus. Raising
+`tests/golden/ground_truth_baseline.json` to 6,996 is a reviewed
+re-baseline step (the golden contract says never lower `correct_found`;
+raising is allowed only for a reviewed improvement). It is deliberately
+**not** done in S02: the measured movement is dominated by review-sidecar
+expansion, not by the pair-atomic engine change alone, and an autonomous
+baseline raise would freeze a corpus-review artifact the operator has not
+confirmed as final. The existing floor is green and unchanged; a future
+operator review should decide whether to pin the larger reviewed set.
+Counts and a digest only; no names, places, urls or document text.
+
+## 111. M091/S03 measured record: the register-backed residual is still 4 after the statement-atomic pair gate and the primary-site statement pair (2026-12-11)
+
+S03's T01 made the resolver's pair-atomic entry gate statement-atomic (a
+complete stated pair splits even when the resolved-id pair is incomplete)
+and T02 let the row's statement pair reach the primary child-identity site
+for generation-correcting rows (withheld only for a true stale-generation
+repair). This section records what that did to counter 20
+(`parent_pair_scatter_register_pairs`) on the same warm-cache replay shape
+as sections 106, 108 and 109. **The slice's zero target is NOT met: the
+register-backed count is 4 of 31, unchanged from S01/S02.**
+
+**The replay.** `scripts/reexport_cache_only.py` for the same pinned review
+subject, tree-search depth 2, 5 generations up, budget 5,000,
+`--on-miss empty404`, into a fresh gitignored export directory
+(`odessa_results/M091_replay_s03`; subject only as runtime args, INV-05),
+provenance via `--report-json`. Report JSON (name-free):
+
+| field | value |
+| --- | --- |
+| `cache_hits` | 30015 |
+| `cache_misses` | 5049 |
+| `misses_served` | 5049 |
+| `live_requests` | 0 |
+| `search_log_live_request_lines` | 0 |
+| `degraded` | true |
+| `aborted` | false |
+| `exit` | 0 |
+
+The replay is complete-but-degraded (every miss served the 404-like empty
+response; a live request is structurally impossible under the sentinel
+session). Export shape: 14,471 people / 38,832 relationships on 5,048 used
+budget slots. The hit/traversal shape differs from S01/S02 (22,764 hits,
+11,075-11,114 people) -- the identity-resolution changes alter the graph,
+which changes the ancestors-first walk and therefore which cached
+documents are fetched -- so the counter-19 population moved with it
+(270 -> 363 pairs) and the bucket comparison is not a strict subset.
+
+**Counter 19/20 before/after** (`scripts/report_identity_defects.py
+--export-dir odessa_results/M091_replay_s03`, exit 0):
+
+| measure | S01 baseline (section 106) | S02 (section 108) | S03 (this run) |
+| --- | --- | --- | --- |
+| `parent_pair_scatter_pairs` | 25 of 256 | 22 of 270 | 31 of 363 |
+| `parent_pair_scatter_register_pairs` | **4 of 25** | **4 of 22** | **4 of 31** |
+| document classes | `register_table=4 no_register_table=21` | `register_table=4 no_register_table=18` | `register_table=4 no_register_table=27` |
+| `both_parents_one_node` | 96 | 133 | 190 |
+| `non_complementary` | 130 | 111 | 137 |
+| `different_document` | 5 | 4 | 4 |
+| `direct_edge` | 0 | 0 | 1 |
+| `stable_id_empty` | 0 | 0 | 0 |
+
+**Register-backed digests.** The four digests section 109 recorded were
+`3c53cf9b4c97 455becc4d83f 6351e5baffeb 7cbca396309d`. On the S03 replay
+`3c53cf9b4c97` is gone, but three survive verbatim:
+
+```
+455becc4d83f 6351e5baffeb 7cbca396309d
+```
+
+The count staying at 4 while one digest left and the population grew means
+at least one *new* register-backed pair replaced the retired one; the
+S03 export's digest line also carries `ac76cf9b7dcc` (first seen in S02).
+So the T01/T02 seams repaired some surface (one digest retired) but did not
+close the register-backed mechanism: 3 of the 4 recorded register targets
+are still distributed across two same-identity child nodes, one carrying
+only the register father edge and the other only the register mother edge,
+both citing the same register-table document.
+
+**Status and next step (blocking).** This is a rework blocker for S03, not a
+zero: the acceptance census must not be lowered. The remaining three
+register digests need the same id-hashed, name-free resolver-call
+instrumentation section 109 used (caller site + pair completeness +
+generation-correcting / withheld-cell flags per register-backed pair) to
+name the surviving mechanism before another engine change. Candidate
+mechanisms still consistent with the S03 code: a register row whose
+co-parent cell is positively withheld (`co_parent_cell_withheld`) so no
+statement pair is built; a true stale-generation repair row where T02
+deliberately withholds the statement pair at the primary site; and a row
+whose statement pair is incomplete (one matchable cell) so the gate falls
+back to the node-id comparison. The finding is left open for S03 replan;
+nothing here claims the scatter is closed. Counts, class names and digest
+prefixes only; no names, places, urls or document text.
+
+## 112. Same-name split fixed by two given-name variant groups; measured on the warm-cache replay (2026-12-11)
+
+A same-person split found while inspecting a family closure was traced to a
+gap in the curated given-name variant table, not to the M091 pair/statement
+work and not to the December upstream merge. This section records the fix
+and its measured effect. Given-name pairs only; no full personal names,
+places, urls or document text.
+
+**The split.** One household block lists a child as `Salome`, with the
+father but no per-child mother or sex; another block lists the same child
+(same day-level birth date and place) as `Salomea`, with both parents and
+sex F. `person_identity_key` resolves only identical normalized names or
+curated `given_name_groups`, and INV-02 forbids edit-distance matching, so
+the two spellings minted two Person nodes. `person_stable_id` is name key
+plus vitals, so the two nodes also carry different content stable ids --
+which is why the M091 scatter counters (keyed on shared stable id or a
+canonical name key) never saw them as one identity. The duplicate was
+identical in the S01, S02 and S03 replays, so it predates all of them.
+
+A second, adjacent split was a mother's given name: `Karoline` in one
+document, `Karolina` in another. The table already carries the same
+morphological pattern (`Elisabeth/Elisabetha`, `Rosine/Rosina`,
+`Sophie/Sophia`, `Juliana/Julianna`), so both gaps are omissions rather
+than a new policy.
+
+**The fix.** Added two reviewed groups to `odessa_tool/data/name_variants.json`
+`given_name_groups`: `["Salome", "Salomea"]` and
+`["Karoline", "Karolina"]`. Extended
+`tests/test_normalization.py::test_new_given_name_variant_pairs_merge` with
+both pairs and added two focused regression tests using the synthetic
+surname `Mustermann` (INV-05): the sheet/register spelling pair must resolve
+to one key with the first-listed canonical spelling.
+
+**Measured on a fresh warm-cache replay** (`scripts/reexport_cache_only.py`,
+tree-search depth 2, 5 generations up, budget 5,000, `--on-miss empty404`,
+`--report-json`, into the gitignored `odessa_results/M091_variant_replay`):
+exit=0, cache_hits=33197, cache_misses=5049, misses_served=5049,
+live_requests=0, search_log_live_request_lines=0, degraded=true,
+aborted=false. Export shape 16,725 people / 44,210 relationships, 5,048
+requests, 776 searched persons (the S03 replay: 14,471 / 38,832 / 711).
+
+| check | before (S03 export) | after (variant replay) |
+| --- | --- | --- |
+| the child identity | two nodes: one father-only/no sex/no mother, one both-parents/sex F | **one** node: father, mother, sex F, spouse edge, 10 Feb 1898 |
+| the mother identity pair | two nodes (`Karoline` / `Karolina`) | one node (canonical `Karoline`) |
+| `parent_pair_scatter_pairs` | 31 of 363 | 37 of 386 |
+| `parent_pair_scatter_register_pairs` | 4 of 31 | 4 of 37 |
+| `same_name_split_fragments` | 132 | 136 |
+| `name_birth_collisions` | 1,006 / 2,149 nodes | 825 / 1,790 nodes |
+| `hollow_duplicate_pairs` clean | 205 | 190 |
+
+The duplicate node is gone and the corrected identity now carries both
+parents, the sex and the marriage edge. The export did **not** shrink: the
+identity merge changes the graph, which changes the ancestors-first search
+set, so the replay reached more people (776 vs 711 searched) at the same
+request budget. This is the documented identity/search-set coupling (see
+the M054 A/B note in section 50), not a regression in the fix: the total is
+dominated by traversal drift, while the split itself is closed and the
+name+birth collision node count fell.
+
+**Test status.** Full offline suite: 5,665 passed, 2 skipped, 2 xfailed. The
+only three failures are the parked M091/S03 replay-census acceptance tests,
+which assert the still-unmet zero register-backed scatter (section 111);
+they are red before and after this data change and are the parked milestone's
+evidence, not a regression. The gate revalidation record remains owed as the
+next section when M091 is resumed.
+
+## 113. Surname-group aliases vs the operator override: the S06 1848 reattachment was inert until the real spellings were loaded (2026-12-12)
+
+The two shipped `surname_groups` entries added by M001/S06 and M060/S06
+(`Schimke` / `Vennried` and `Ahlstift` / `Ahldamm`) are **INV-05 aliases**,
+not corpus spellings. A scan of the 1,004-document warm replay store and of
+the full 2026-12-11 operator export finds the first spelling of each group
+many times and the second spelling **zero** times; the real second spellings
+were removed from tracked history by the M059/M060 rewrite and live only in
+the gitignored `.odessa_variants.local.json` operator override.
+
+The override existed but carried only one unrelated operator surname group, so
+neither real pair was one identity group at run time. The consequences were
+measurable:
+
+* the R030 pair's real second spelling stayed a separate node (no same-given
+  counterpart exists in this corpus, so the spelling link alone does not
+  force a merge -- correct behaviour, but the alias group had no effect);
+* the S06 1848 infant/adult pair never reattached: the pre-fix replay log
+  carried **6** `action=reattach-family` lines and **0** with
+  `birth=1848 death=1848`.
+
+Adding the two real spelling pairs to `.odessa_variants.local.json` (canonical
+first; the file is gitignored operator state and the merged table is loaded
+by `load_variant_table`) changed the measured shape on the same warm-cache
+replay recipe: **7** reattachments including
+`action=reattach-family reason=death-before-family person=P197 related=P2976
+birth=1848 death=1848`; people 16,725 -> 16,724; relationships 44,210 ->
+44,224; provenance still `exit=0`, `live_requests=0`,
+`search_log_live_request_lines=0`, `degraded=true`, `aborted=false`. The
+same-name collision node count and split-fragment count each fell by one.
+
+The lesson is operational, not code: a shipped variant group that is an
+INV-05 alias is inert on the real corpus, and the operator override is
+load-bearing state, not an optional extra. Section 14's triage note now says
+so explicitly. No real spelling is recorded here.
+
+## 114. M092/S03 measured record: the record -> warm -> replay loop on the pinned subject (2026-12-12)
+
+This section records the M092 convergence loop on the pinned review subject.
+It is a live, resumable pass: the counts below are measured, and the rounds
+still owed are listed explicitly so the loop can be picked up cold. Counts,
+class names and field names only -- no names, places, urls or document text
+(INV-05). The recorded-miss JSONL and the per-round reports are gitignored
+operator state under `odessa_results/M092_rounds/`; the pinned certificate,
+when the loop converges, is `odessa_results/M092_certificate/replay_report.json`
+(asserted by `tests/test_m092_zero_miss_certificate.py`).
+
+**Recipe per round.** `scripts/reexport_cache_only.py`, default sentinel
+recipe (tree-search depth 2, 5 generations up, request budget 5,000), fresh
+output directory, `--on-miss empty404 --record-misses --report-json`; warm
+with `scripts/warm_cache_misses.py --delay 1.0` (never faster), uncapped and
+resumable (an already-cached entry costs no request and no delay).
+
+**Round 1 (record).** `cache_hits=34,932`, `cache_misses=5,049`,
+`misses_recorded=5,049`, `misses_served=5,049`, `live_requests=0`,
+`search_log_live_request_lines=0`, `degraded=true`, `aborted=false`; export
+shape 18,841 people / 47,906 relationships; 5,048 requests used; search
+phase ~40 minutes (`13:53` -> `14:33`, export tail still running when this
+line was written). This reproduces the pre-loop miss count measured in
+section 113's recipe lineage (5,049), so the December engine state did not
+drift the traversal before the loop started.
+
+**Warm round 1.** Complete: `round1_warm.json` reads `misses_total=5049`,
+`healed=4848`, `already_cached=201`, `warmed_attempted=4848`, `http_error=0`,
+`network_failed=0`, `not_attempted=0`, `exit=0` -- every one of the 5,049
+recorded misses is now served from the cache, with no permanent miss. The
+pass ran at the default 1.0 s delay; it is a resumable background process and
+an interrupted pass resumes from the cache for free (the 201 already-cached
+entries are the resume path proven in the same round).
+
+**Round 2 (record replay): second-order misses, then a real crash.** The
+round-1-healed cache collapsed the traversal misses from 5,049 to **386**
+recorded misses, confirming the expected second-order shape (healing the
+truncated tail unlocks further discovery: `round2_misses.jsonl` holds 386
+lines). All 386 were healed -- `round2_warm.json` `misses_total=241`,
+`healed=241`; then the second record pass appended `145` more and
+`round2b_warm.json` read `misses_total=386`, `already_cached=241`,
+`healed=145`, `http_error=0`, `network_failed=0`.
+
+The round-2 record replay then **crashed** instead of writing a report:
+`AttributeError: 'NoneType' object has no attribute 'strip'` in
+`extraction.split_full_name`, reached from `crawl.process_search_hit` with
+`mf.spouse_b is None`. Round 1 could not surface it because every miss was
+served as the `empty404` placeholder, which yields no family rows; healing
+the cache returned the real document and exposed a family-sheet row whose
+spouse cell is absent. Fixed in `18bb042`: `split_full_name` returns
+`("", "")` for a `None`/blank value (the marker callers already skip on),
+with the `None` and whitespace-only cases pinned in
+`tests/test_extraction.py::test_split_full_name`. This is the loop paying
+for itself: the certificate would have been unreachable, and the crash only
+appeared at the round that first ran against a complete cache.
+
+**Round 3 (record replay, live as this line was written).** Launched on the
+fixed engine into a fresh gitignored `r3` dir with the round-1 recipe. At 16
+minutes the search phase was still running with **0** recorded misses; at 48
+minutes `round3_misses.jsonl` held **48** lines and the search log was still
+growing, so healing unlocked a small third-order tail. The miss-count trend
+is therefore 5,049 -> 386 -> 48-and-climbing, which is the expected decay
+shape rather than a plateau. No `round3_replay.json` exists yet: the round is
+still in its search phase, and the certificate test keeps loud-skipping until
+the final abort replay writes its report.
+
+**Offline tooling check (zero requests).** The warm/record read path was
+exercised without any live request: an empty misses JSONL plus
+`scripts/warm_cache_misses.py --max-warm 0` produced
+`misses_total=0, warmed_attempted=0, already_cached=0, healed=0,
+http_error=0, network_failed=0, not_attempted=0, exit=0`, and the
+`--report-json` artifact carries only those counters plus `delay_seconds`,
+`max_warm` and `fail_on_error` -- no url, name or document text (INV-05).
+This is the executor-side proof that the loop's reporting path is
+counts-only; the live healing itself remains the operator's step.
+
+**Remaining steps (pick up here).**
+
+1. Read the round-3 report (`round3_replay.json`); `misses_recorded=0`
+   converges the loop. A nonzero count means warm that JSONL at
+   `--delay 1.0` and record round 4; round 3 has already recorded a few
+   dozen misses, so expect at least one more warm pass. Later-order misses
+   stay expected -- a nonzero count is the loop working, not a failure.
+2. Final certificate: one `--on-miss abort` replay into
+   `odessa_results/M092_certificate` with `--report-json`; the committed test
+   then asserts `exit=0`, `cache_misses=0`, `misses_recorded=0`,
+   `live_requests=0`, `search_log_live_request_lines=0`, `aborted=false`.
+3. If any warm round reports `http_error > 0`, that URL is a permanent miss by
+   the standard `>=400`-never-cached filter (tombstones stay deferred, section
+   113's milestone decision). Record the count here as open work rather than
+   weakening the certificate; no `http_error` has been observed in any warm
+   round so far (live corpus: 4,827 kept + 6,967 empty + 0 error).

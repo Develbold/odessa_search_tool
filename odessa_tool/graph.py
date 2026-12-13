@@ -2765,6 +2765,48 @@ class PersonGraph:
         on the parents' canonical names under the rollback. Either way
         repeat mentions rejoin the split and no recursive split can occur.
 
+        M091/S02 makes the ENTRY GATE pair-atomic.  The historic gate is
+        single-parent (``would_exceed_max_parents(existing_id, parent_id)``):
+        a register row emits two facts about ONE child -- a father-side fact
+        and a mother-side fact, each carrying the row's whole parent pair --
+        and the father-side fact's own ``parent_id`` is already a recorded
+        parent of the default identity, so the gate returned False and that
+        fact kept the default identity while the mother-side fact (whose
+        single parent was not recorded) split onto a pair-keyed identity.
+        The row's couple therefore landed on two same-named child nodes
+        (the ``parent_pair_scatter_pairs`` census, counter 19).  A COMPLETE
+        fact pair (>= ``MAX_PARENTS_PER_CHILD`` distinct ids) that differs
+        from the default identity's COMPLETE recorded parent set is itself
+        the evidence, so it falls through to the pair-keyed split below even
+        when the single ``parent_id`` is already recorded; an absent or
+        incomplete pair (fewer than two distinct ids) keeps the single-parent
+        gate and returns None, and so does a pair that names a parent set the
+        default identity has only partly recorded -- there the row is
+        completing the same child, not contradicting a completed couple.
+        Both halves of one row's pair thus resolve to the SAME suffix,
+        because both land on the pair/statement comparison that already keys
+        the split -- no new comparison vocabulary (INV-02).
+
+        M091/S03 makes the entry gate STATEMENT-atomic as well.  The
+        resolved-ID pair is asymmetric across one register row's two facts:
+        the co-parent cell can resolve on one fact and be withheld on the
+        other (``co_parent_person`` None -> no ``parent_pair_ids``), so one
+        fact fell through to the pair-keyed split while the other kept the
+        default identity -- the residual scatter (docs/open_tasks.md
+        section 109, "co-parent never resolved into the pair" and
+        "complete id pair with incomplete statement pair").  The STATEMENT
+        pair is symmetric: both facts carry the row's same two parent-cell
+        names, so both build the same ``fact_parent_pair_statements``.  A
+        COMPLETE stated pair that differs from the recorded statement pair
+        therefore falls through to the statement-keyed split even when the
+        resolved-ID pair is incomplete.  The gate still fires only against a
+        COMPLETE recorded parent set (by statement when both sides carry
+        one, else by node ids), so a complete stated pair completing a child
+        that records fewer than two parents still merges -- it never mints a
+        duplicate.  An absent or incomplete stated pair keeps the historic
+        single-parent gate exactly, and the ``parent_statement_identity_guard``
+        rollback keeps the pre-M068 node-id comparison when it is off.
+
         M068/S02 moves the pair comparison from node ids to parent
         STATEMENTS whenever both sides are complete: ``parent_pair_statements``
         is the record row's own reading of its two parent cells (canonical
@@ -2789,8 +2831,70 @@ class PersonGraph:
         existing_id = self._identity_index.get((key.given, key.surname, None))
         if existing_id is None:
             return None
+        # Only ids that are actual Person nodes can form a pair: an id this
+        # graph has never minted is not a resolved parent statement, so it
+        # must shrink the pair (absence of evidence) instead of raising at
+        # the name-key construction below.
+        fact_pair = frozenset(
+            pid for pid in (parent_pair_ids or ()) if pid in self._people
+        )
+        fact_statements = frozenset(parent_pair_statements or ())
+        recorded_statements = (
+            self._recorded_parent_statements(existing_id)
+            if self.parent_statement_identity_guard
+            else None
+        )
         if not self.would_exceed_max_parents(existing_id, parent_id):
-            return None
+            # Pair-atomic gate (M091/S02, statement-atomic since M091/S03): a
+            # complete stated pair that differs from the default identity's
+            # COMPLETE recorded parent set is the row's own evidence of a
+            # different family, even when the single parent id it is being
+            # resolved against happens to already be recorded.  Without this,
+            # one register row's father-side fact merges while its
+            # mother-side fact splits, scattering the couple.  The statement
+            # pair is the symmetric signal (both facts of one row build the
+            # same one); the resolved-id pair is the fallback for the
+            # pre-M068 edges and the guard-off rollback.  An absent or
+            # incomplete pair is not a pair, and a partly recorded identity is
+            # a child still missing a parent (the row completes it) rather
+            # than one contradicting a recorded couple: both keep the historic
+            # single-parent rejection exactly (absence of evidence, INV-02).
+            id_pair_complete = len(fact_pair) >= MAX_PARENTS_PER_CHILD
+            statement_pair_complete = (
+                self.parent_statement_identity_guard
+                and len(fact_statements) >= MAX_PARENTS_PER_CHILD
+            )
+            if not (id_pair_complete or statement_pair_complete):
+                return None
+            recorded_parents = self._recorded_parents(existing_id)
+            if len(recorded_parents) < MAX_PARENTS_PER_CHILD:
+                return None
+            statements_comparable = (
+                statement_pair_complete
+                and recorded_statements is not None
+                and len(recorded_statements) >= MAX_PARENTS_PER_CHILD
+            )
+            if statements_comparable:
+                # Statement-vs-statement is the comparison whenever both
+                # sides are complete; the node-id equality is only the
+                # "states exactly what is recorded" case where nothing new
+                # is stated at all (the vital tail below may still split on
+                # the child's own differing birth data, as it always has).
+                if (
+                    fact_statements == recorded_statements
+                    and id_pair_complete
+                    and fact_pair == recorded_parents
+                ):
+                    return None
+            elif id_pair_complete:
+                if fact_pair == recorded_parents:
+                    return None
+            else:
+                # A complete stated pair whose recorded side carries no
+                # complete statement cannot be compared by statement, and an
+                # incomplete id pair is not a pair: the historic single-parent
+                # gate stands (absence of evidence, never a refusal).
+                return None
         existing = self._people[existing_id]
         existing_year, new_year = _extract_year(existing.birth_year), _extract_year(birth_year)
         year_differs = existing_year is not None and new_year is not None and existing_year != new_year
@@ -2798,13 +2902,6 @@ class PersonGraph:
         new_place = normalize_place(birth_place) if birth_place else None
         place_differs = existing_place is not None and new_place is not None and existing_place != new_place
 
-        fact_pair = frozenset(parent_pair_ids or ())
-        fact_statements = frozenset(parent_pair_statements or ())
-        recorded_statements = (
-            self._recorded_parent_statements(existing_id)
-            if self.parent_statement_identity_guard
-            else None
-        )
         # Statement mode needs BOTH sides complete: the fact must state two
         # matchable parent cells and the child's recorded edges must all
         # carry a statement.  Anything less cannot prove the rows agree, so
@@ -2839,15 +2936,16 @@ class PersonGraph:
 
         if not (year_differs or place_differs or pair_differs):
             return None
-        if pair_differs and len(fact_pair) >= MAX_PARENTS_PER_CHILD:
+        if pair_differs:
             # Bound the split to one identity per (name, parent pair): an
             # existing split-off identity already carrying exactly this
             # pair is the same child mentioned again, not a new one.  In
             # statement mode the match is statement-vs-statement; the
             # fallback keeps the node-id rejoin.  A statement-differing pair
-            # with no complete id set has no name key to mint under, so it
-            # falls through to the vital/distinct tail exactly as an
-            # incomplete id pair always has.
+            # with no complete id set (M091/S03) still mints the
+            # statement-keyed identity: the statement pair is the row's
+            # symmetric, name-derived evidence, and it is what makes both
+            # facts of one register row resolve to the same child.
             for suffix, person in self._split_off_variants(key.given, key.surname):
                 if statement_mode:
                     matched = (

@@ -35,12 +35,15 @@ partially-named rows (one name cell usable) never take context.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Callable, Literal, cast
 
 if TYPE_CHECKING:  # the runtime import is lazy, inside extract_relatives
     from .non_bessarabian import NonBessarabianResult
@@ -989,6 +992,8 @@ def _segment_family_group_sheets(document_text: str) -> list[list[str]]:
 @lru_cache(maxsize=1024)
 def _parsed_family_sheets(
     document_text: str,
+    document_url: str = "",
+    cache_dir: Path | str | None = None,
 ) -> tuple[tuple[tuple[str, ...], _FamilySheet | None], ...]:
     """One shared per-document parse of every family-group-sheet block:
     a tuple of per-block entries ``(block_lines, sheet)`` in block order,
@@ -1036,7 +1041,48 @@ def _parsed_family_sheets(
     document. Tests that change parsing between runs must clear this memo
     like the other parse memos (tests/conftest.py's autouse fixture, D-07;
     MEM134).
+
+    Cross-run persistence (M090/S03): when ``cache_dir`` (the response-cache
+    root) is given, this per-document parse is loaded from
+    ``<cache_dir>/extraction_cache/<identity>__family_sheets.json`` -- keyed
+    on ``(document_url, EXTRACTION_CACHE_VERSION, sha256(document_text))`` --
+    and, on a miss, written there after the parse. ``cache_dir`` defaults to
+    None and None means no disk entry is read or written. The extra
+    arguments join this memo's key, so repeat subjects in one process still
+    hit the in-process memo; the disk counters measure cross-run activity.
+
+    On a disk hit the per-document DEBUG counts emitted by the compute path
+    below (emigration remarks, blanked parent cells, remark-blanked name
+    cells) are NOT re-emitted: the parse they count was skipped. That is a
+    warm-run-only observability gap, never a correctness change -- they are
+    counts only, carry no names or places, and the artifact itself is
+    byte-identical to the one a cold run computed.
+
+    The round trip preserves the shared-row object graph above: the
+    artifact serializer (``_family_sheet_graph_to_dict``) writes each
+    distinct row once into a row pool and references it by index, so a
+    warm hit hands back the same one-object-per-source-row sharing the
+    cold parse built. Emission keys row dedupe on ``id()``, so duplicating
+    rows on the way through disk would silently drop parent-child edges.
     """
+    identity_key = ""
+    sha = ""
+    if cache_dir is not None:
+        sha = _content_sha256(document_text)
+        identity_key = _extraction_cache_identity_key(document_url, sha)
+        cached = _read_extraction_entry(
+            cache_dir,
+            identity_key,
+            "family_sheets",
+            expected_url=document_url,
+            expected_sha=sha,
+            deserialize=_parsed_family_sheets_from_dict,
+        )
+        if cached is not None:
+            return cast(
+                "tuple[tuple[tuple[str, ...], _FamilySheet | None], ...]",
+                cached,
+            )
     parsed = tuple(
         (tuple(block_lines), _parse_family_group_sheet_block(block_lines))
         for block_lines in _segment_family_group_sheets(document_text)
@@ -1117,6 +1163,15 @@ def _parsed_family_sheets(
     if remark_blanked_name_cells:
         _log.debug(
             "[name-cell] remark_blanked=%d", remark_blanked_name_cells,
+        )
+    if cache_dir is not None:
+        _write_extraction_entry(
+            cache_dir,
+            identity_key,
+            "family_sheets",
+            _parsed_family_sheets_to_dict(parsed),
+            document_url=document_url,
+            source_sha256=sha,
         )
     return parsed
 
@@ -1334,6 +1389,8 @@ def _collapse_record_birth_values(
 @lru_cache(maxsize=1024)
 def _record_context_birth_data(
     document_text: str,
+    document_url: str = "",
+    cache_dir: Path | str | None = None,
 ) -> tuple[tuple[dict[tuple[str, str], list[tuple[str, str]]], ...], dict[tuple[str, str], list[tuple[str, str]]]]:
     """Per-document record-context birth data map (D074).
 
@@ -1366,9 +1423,16 @@ def _record_context_birth_data(
     one canonical per-document parse shape; the emission side consumes
     it once per subject-relative sheet). Tests that change parsing
     between runs must clear it like the other parse memos (MEM134).
+
+    ``document_url``/``cache_dir`` are threaded to ``_parsed_family_sheets``
+    (defaulting to no persistence), which owns the cross-run disk cache; the
+    map itself is derived from that memoized parse and is never persisted on
+    its own.
     """
     block_maps: list[dict[tuple[str, str], list[tuple[str, str]]]] = []
-    for _block_lines, sheet in _parsed_family_sheets(document_text):
+    for _block_lines, sheet in _parsed_family_sheets(
+        document_text, *_extraction_memo_extra_args(document_url, cache_dir)
+    ):
         per_block: dict[tuple[str, str], list[tuple[str, str]]] = {}
         if sheet is not None:
             sheet_fallback = sheet.husband.surname or sheet.wife.surname
@@ -1883,7 +1947,12 @@ def _first_stated_surname(*surnames: str | None) -> str | None:
 
 
 def _family_sheet_candidates(
-    document_text: str, subject_given: str, subject_surname: str, document_url: str
+    document_text: str,
+    subject_given: str,
+    subject_surname: str,
+    document_url: str,
+    *,
+    cache_dir: Path | str | None = None,
 ) -> FamilySheetResult:
     """Extract relatives (plus their birth/death facts and marriage
     date/place) from ODESSA's tabular "Koblenz extraction" family-group-
@@ -1898,9 +1967,18 @@ def _family_sheet_candidates(
     the window-based patterns follow -- this also keeps birth/death facts
     from an unrelated same-named family elsewhere in a compilation
     document from being attributed to the wrong person.
+
+    ``cache_dir`` (keyword-only, defaulting to None) is the response-cache
+    root, threaded to both subject-independent memos this function reads
+    (``_record_context_birth_data`` and ``_parsed_family_sheets``) so their
+    cross-run disk cache is used. Nothing subject-relative is persisted:
+    this function's own selection and emission stay per-subject.
     """
     result = FamilySheetResult()
-    context_blocks, _record_context_document_map = _record_context_birth_data(document_text)
+    memo_args = _extraction_memo_extra_args(document_url, cache_dir)
+    context_blocks, _record_context_document_map = _record_context_birth_data(
+        document_text, *memo_args
+    )
     # ONE shared per-document parse (T02, M011/S02): the subject-
     # independent block segmentation + parse runs once per document in
     # ``_parsed_family_sheets`` -- this per-subject loop only SELECTS among
@@ -1909,7 +1987,7 @@ def _family_sheet_candidates(
     # the shared structure's order, so the exclude-own-block rule in the
     # record-context lookups cannot drift from the context builder's
     # indices (they enumerate the same tuple).
-    parsed_sheets = _parsed_family_sheets(document_text)
+    parsed_sheets = _parsed_family_sheets(document_text, *memo_args)
     # The document's own stated couples, indexed once (M070/S04): a children
     # row's ``m. <name>`` remark names the child's spouse, and when THIS
     # document also carries that person's own ``husband:``/``wife:`` row the
@@ -3046,7 +3124,9 @@ def split_full_name(raw: str) -> tuple[str, str]:
     """Heuristically split 'Given [Middle] Surname' or 'Surname, Given'
     into (given, surname). Assumes Western given-then-surname ordering
     when no comma is present; wrong for patronymics/compound surnames,
-    which is a documented limitation, not a bug.
+    which is a documented limitation, not a bug. A None or blank raw
+    (a family-sheet row can carry an absent spouse cell) is unsplittable
+    and yields ("", ""), the marker callers already skip on.
 
     Delegates to :func:`models.split_person_name` so the extractor and the
     graph mint a name from the same split (M005/T001).
@@ -3072,6 +3152,8 @@ class ExtractionResult:
 @lru_cache(maxsize=1024)
 def _scan_blocks(
     document_text: str,
+    document_url: str = "",
+    cache_dir: Path | str | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """One shared per-document scan pass behind ``_context_windows``: four
     index-aligned tuples -- ``(paragraphs_raw, paragraphs_normalized,
@@ -3119,6 +3201,17 @@ def _scan_blocks(
     only the candidate-emission step that consumes the structure depends
     on the subject.
 
+    Cross-run persistence (M090/S03): when ``cache_dir`` (the response-cache
+    root) is given, the four tuples are read from
+    ``<cache_dir>/extraction_cache/<identity>__scan_blocks.json`` -- keyed on
+    ``(document_url, EXTRACTION_CACHE_VERSION, sha256(document_text))`` --
+    and, on a miss, written there once the scan is recomputed. ``cache_dir``
+    defaults to None, and None means no disk entry is read or written (the
+    ``--no-cache`` path stays byte-identical to the pre-persistence memo).
+    The extra arguments are part of this memo's key, so repeat subjects in
+    one process still hit the in-process memo; the disk counters measure
+    cross-run activity only.
+
     Memory reasoning for the retained tuples: the normalized entries are
     references to strings already resident in ``normalize_name``'s own
     memo (that memo's value for the raw entry's key is exactly this
@@ -3134,17 +3227,832 @@ def _scan_blocks(
     must clear this memo like the other parse memos (tests/conftest.py's
     autouse fixture, D-07; MEM134).
     """
+    identity_key = ""
+    sha = ""
+    if cache_dir is not None:
+        sha = _content_sha256(document_text)
+        identity_key = _extraction_cache_identity_key(document_url, sha)
+        cached = _read_extraction_entry(
+            cache_dir,
+            identity_key,
+            "scan_blocks",
+            expected_url=document_url,
+            expected_sha=sha,
+            deserialize=_scan_blocks_from_dict,
+        )
+        if cached is not None:
+            return cast(
+                "tuple[tuple[str, ...], tuple[str, ...], "
+                "tuple[str, ...], tuple[str, ...]]",
+                cached,
+            )
     paragraphs = tuple(split_paragraphs(document_text))
     lines = tuple(line.strip() for line in document_text.splitlines() if line.strip())
-    return (
+    blocks = (
         paragraphs,
         tuple(normalize_name(p) for p in paragraphs),
         lines,
         tuple(normalize_name(line) for line in lines),
     )
+    if cache_dir is not None:
+        _write_extraction_entry(
+            cache_dir,
+            identity_key,
+            "scan_blocks",
+            _scan_blocks_to_dict(blocks),
+            document_url=document_url,
+            source_sha256=sha,
+        )
+    return blocks
 
 
-def _context_windows(document_text: str, subject_given: str, subject_surname: str) -> list[str]:
+# ---------------------------------------------------------------------------
+# Persistent extraction cache (M090/S03)
+# ---------------------------------------------------------------------------
+#
+# The two subject-independent extraction artifacts -- the per-document scan
+# blocks (``_scan_blocks``) and the parsed family-group sheets
+# (``_parsed_family_sheets``) -- are per-process ``@lru_cache`` memos, so a
+# fresh process recomputes them from the cached response text on every run.
+# This section persists them across runs beside ``non_bessarabian``'s
+# ``parsed_documents`` cache, keyed on
+# ``(document_url, EXTRACTION_CACHE_VERSION, sha256(document_text))``.
+#
+# Everything here was built additive and unwired in T01; T02 wires the
+# read/write side into the two memo functions. The serialization surface
+# stays isolated so it can be unit-tested without a consumer.
+
+#: Subdirectory of the response-cache root holding extraction artifacts. It
+#: is a sibling of ``non_bessarabian.PARSED_CACHE_DIRNAME``
+#: (``parsed_documents``), never a replacement for it: this cache only ever
+#: reads and writes ``<cache_dir>/extraction_cache/<identity>__<artifact>.json``.
+EXTRACTION_CACHE_DIRNAME = "extraction_cache"
+
+#: On-disk entry schema. A different value is a corrupt/foreign entry, not a
+#: migration: the cache is a pure optimisation and is rebuilt from source.
+#: Bumped to 2 when the family-sheets payload became identity-preserving (a
+#: shared row pool) during M090/S03/T02; an old entry is a corrupt miss that
+#: the recompute heals in place.
+EXTRACTION_CACHE_SCHEMA = 2
+
+#: Semantic invalidation key for the persisted artifacts. Bump it whenever
+#: family-sheet parsing, scan-block normalization, or the serialization
+#: semantics below change what the artifacts contain -- a bump makes every
+#: prior entry a miss by construction, with no invalidation pass needed.
+#: Deliberately NOT ``non_bessarabian.PARSER_VERSION``: that scopes
+#: document-FORMAT classification (a different concern), and importing it
+#: here would create an import cycle (``non_bessarabian`` imports this
+#: module).
+EXTRACTION_CACHE_VERSION = "1"
+
+#: Process-lifetime counters for the DISK layer only. The in-process
+#: ``@lru_cache`` layer is a separate concern, measured by the existing
+#: collapse-factor probes, so these never double-count it.
+_EXTRACTION_CACHE_STATS = {"hit": 0, "miss": 0, "corrupt": 0}
+
+
+def extraction_cache_stats() -> dict[str, int]:
+    """A copy of the disk-layer counters, for tests and diagnostics."""
+    return dict(_EXTRACTION_CACHE_STATS)
+
+
+def reset_extraction_cache_stats() -> None:
+    """Zero the disk-layer counters (they are process-lifetime)."""
+    for name in _EXTRACTION_CACHE_STATS:
+        _EXTRACTION_CACHE_STATS[name] = 0
+
+
+def _content_sha256(text: str | None) -> str:
+    """The sha256 of the document's utf-8 bytes, as the cache key sees them."""
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
+
+
+def _extraction_cache_identity_key(document_url: str, source_sha256: str) -> str:
+    """The on-disk filename stem: sha256 of the canonical identity tuple.
+
+    Any of the three identity components changing yields a different key, so
+    a version bump, an edited document or a different URL is simply not found
+    -- invalidation needs no bookkeeping.
+    """
+    payload = json.dumps(
+        {
+            "document_url": document_url or "",
+            "extraction_cache_version": EXTRACTION_CACHE_VERSION,
+            "source_sha256": source_sha256,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _extraction_cache_entry_path(
+    base: Path | str, identity_key: str, artifact_name: str
+) -> Path:
+    """One artifact's on-disk path under ``base`` (the response-cache root)."""
+    return (
+        Path(base)
+        / EXTRACTION_CACHE_DIRNAME
+        / f"{identity_key}__{artifact_name}.json"
+    )
+
+
+def _extraction_memo_extra_args(
+    document_url: str, cache_dir: Path | str | None
+) -> tuple:
+    """The extra key arguments the two artifact memos take, normalised.
+
+    Without a ``cache_dir`` no disk entry is read or written, so the URL
+    cannot affect the artifact and is not part of the memo key: the key
+    shape stays the pre-persistence ``(document_text,)`` one, exactly what
+    D-01's text-not-URL guarantee already demanded. With a cache dir the URL
+    is part of the on-disk identity, so it must join the memo key too.
+    """
+    if cache_dir is None:
+        return ()
+    return (document_url, cache_dir)
+
+
+# -- strict serializers -----------------------------------------------------
+#
+# The same rejection discipline as ``non_bessarabian._record_from_dict``:
+# unknown keys, wrong types and malformed containers all raise ``ValueError``
+# rather than being silently dropped or coerced. A cache entry this layer
+# refuses is a miss, never a half-record in the export.
+
+_DEATH_CONTEXT_FIELDS = ("war", "kind", "year")
+
+#: The ``_PersonRow`` fields whose value is ``str | None``. The set is
+#: explicit rather than derived from ``dataclasses.fields`` so a newly added
+#: field cannot slip through unserialized: the serialization tests assert
+#: this table covers the dataclass exactly.
+_PERSON_ROW_STR_FIELDS = (
+    "given",
+    "surname",
+    "birth_year",
+    "birth_place",
+    "death_year",
+    "death_place",
+    "sex",
+    "marriage_year",
+    "marriage_place",
+    "death_context_remark",
+    "raw",
+    "spouse_remark_name",
+    "spouse_death_year",
+    "spouse_death_place",
+    "marriage_remark_name",
+    "emigration_destination",
+    "emigration_year",
+)
+
+#: The ``_PersonRow`` fields whose value is a plain ``bool``.
+_PERSON_ROW_BOOL_FIELDS = (
+    "emigration_suppressed_birth_place",
+    "name_cell_blanked",
+)
+
+_PERSON_ROW_FIELDS = _PERSON_ROW_STR_FIELDS + ("death_context",) + _PERSON_ROW_BOOL_FIELDS
+
+_COUPLE_FIELDS = (
+    "husband",
+    "extra_husbands",
+    "wives",
+    "children",
+    "husband_father",
+    "husband_mother",
+    "wife_father",
+    "wife_mother",
+    "unreconcilable_pairs",
+)
+
+_FAMILY_SHEET_FIELDS = (
+    "husbands",
+    "wives",
+    "children",
+    "husband_father",
+    "husband_mother",
+    "wife_father",
+    "wife_mother",
+    "extra_grandparents",
+    "couples",
+)
+
+_SCAN_BLOCK_FIELDS = (
+    "paragraphs_raw",
+    "paragraphs_normalized",
+    "lines_stripped",
+    "lines_normalized",
+)
+
+
+def _require_cache_object(data: object, *, what: str) -> dict:
+    if not isinstance(data, dict):
+        raise ValueError(f"{what} is not an object")
+    return data
+
+
+def _reject_unknown_cache_fields(
+    data: dict, allowed: tuple[str, ...], *, what: str
+) -> None:
+    """Reject keys the writer did not produce (a rename would drop data)."""
+    unknown = set(data) - set(allowed)
+    if unknown:
+        raise ValueError(f"{what} has unknown fields: {sorted(unknown)}")
+
+
+def _optional_cache_str(value: object, *, what: str) -> str | None:
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"{what} is not a string")
+    return value
+
+
+def _required_cache_bool(value: object, *, what: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{what} is not a boolean")
+    return value
+
+
+def _death_context_to_dict(context: DeathContext) -> dict:
+    return {
+        "war": context.war,
+        "kind": context.kind,
+        "year": context.year,
+    }
+
+
+def _death_context_from_dict(data: object) -> DeathContext:
+    payload = _require_cache_object(data, what="death_context")
+    _reject_unknown_cache_fields(
+        payload, _DEATH_CONTEXT_FIELDS, what="death_context"
+    )
+    war = payload.get("war")
+    if not isinstance(war, str):
+        raise ValueError("death_context war is not a string")
+    kind = payload.get("kind")
+    if not isinstance(kind, str):
+        raise ValueError("death_context kind is not a string")
+    year = _optional_cache_str(payload.get("year"), what="death_context year")
+    return DeathContext(war=war, kind=kind, year=year)
+
+
+def _person_row_to_dict(row: _PersonRow) -> dict:
+    payload: dict[str, object] = {
+        name: getattr(row, name) for name in _PERSON_ROW_STR_FIELDS
+    }
+    context = row.death_context
+    payload["death_context"] = (
+        None if context is None else _death_context_to_dict(context)
+    )
+    for name in _PERSON_ROW_BOOL_FIELDS:
+        payload[name] = getattr(row, name)
+    return payload
+
+
+def _person_row_from_dict(data: object) -> _PersonRow:
+    payload = _require_cache_object(data, what="person row")
+    _reject_unknown_cache_fields(payload, _PERSON_ROW_FIELDS, what="person row")
+    values: dict[str, object] = {
+        name: _optional_cache_str(payload.get(name), what=f"person row {name}")
+        for name in _PERSON_ROW_STR_FIELDS
+    }
+    raw_context = payload.get("death_context")
+    values["death_context"] = (
+        None if raw_context is None else _death_context_from_dict(raw_context)
+    )
+    for name in _PERSON_ROW_BOOL_FIELDS:
+        values[name] = _required_cache_bool(
+            payload.get(name, False), what=f"person row {name}"
+        )
+    return _PersonRow(**values)
+
+
+def _optional_person_row_to_dict(row: _PersonRow | None) -> dict | None:
+    return None if row is None else _person_row_to_dict(row)
+
+
+def _optional_person_row_from_dict(data: object) -> _PersonRow | None:
+    return None if data is None else _person_row_from_dict(data)
+
+
+def _person_row_list_to_dict(rows: list[_PersonRow]) -> list[dict]:
+    return [_person_row_to_dict(row) for row in rows]
+
+
+def _person_row_list_from_dict(data: object, *, what: str) -> list[_PersonRow]:
+    if not isinstance(data, list):
+        raise ValueError(f"{what} is not a list")
+    return [_person_row_from_dict(row) for row in data]
+
+
+def _couple_to_dict(couple: _Couple) -> dict:
+    """The couple's fields with every row written inline.
+
+    This is the per-dataclass serialization contract (field coverage is
+    pinned by ``tests/test_extraction_cache_serialization.py``). The
+    artifact written by ``_parsed_family_sheets`` uses the
+    identity-preserving ``_family_sheet_graph_to_dict`` instead, because an
+    inline couple duplicates rows the sheet-level lists also carry.
+    """
+    return {
+        "husband": _optional_person_row_to_dict(couple.husband),
+        "extra_husbands": _person_row_list_to_dict(couple.extra_husbands),
+        "wives": _person_row_list_to_dict(couple.wives),
+        "children": _person_row_list_to_dict(couple.children),
+        "husband_father": _optional_person_row_to_dict(couple.husband_father),
+        "husband_mother": _optional_person_row_to_dict(couple.husband_mother),
+        "wife_father": _optional_person_row_to_dict(couple.wife_father),
+        "wife_mother": _optional_person_row_to_dict(couple.wife_mother),
+        "unreconcilable_pairs": [
+            [_optional_person_row_to_dict(father), _optional_person_row_to_dict(mother)]
+            for father, mother in couple.unreconcilable_pairs
+        ],
+    }
+
+
+def _couple_from_dict(data: object) -> _Couple:
+    payload = _require_cache_object(data, what="couple")
+    _reject_unknown_cache_fields(payload, _COUPLE_FIELDS, what="couple")
+    pairs_payload = payload.get("unreconcilable_pairs")
+    if not isinstance(pairs_payload, list):
+        raise ValueError("couple unreconcilable_pairs is not a list")
+    pairs: list[tuple[_PersonRow | None, _PersonRow | None]] = []
+    for entry in pairs_payload:
+        if not isinstance(entry, list):
+            raise ValueError("couple unreconcilable_pairs entry is not a list")
+        if len(entry) != 2:
+            raise ValueError(
+                "couple unreconcilable_pairs entry is not a [father, mother] pair"
+            )
+        pairs.append(
+            (
+                _optional_person_row_from_dict(entry[0]),
+                _optional_person_row_from_dict(entry[1]),
+            )
+        )
+    return _Couple(
+        husband=_optional_person_row_from_dict(payload.get("husband")),
+        extra_husbands=_person_row_list_from_dict(
+            payload.get("extra_husbands"), what="couple extra_husbands"
+        ),
+        wives=_person_row_list_from_dict(
+            payload.get("wives"), what="couple wives"
+        ),
+        children=_person_row_list_from_dict(
+            payload.get("children"), what="couple children"
+        ),
+        husband_father=_optional_person_row_from_dict(
+            payload.get("husband_father")
+        ),
+        husband_mother=_optional_person_row_from_dict(
+            payload.get("husband_mother")
+        ),
+        wife_father=_optional_person_row_from_dict(payload.get("wife_father")),
+        wife_mother=_optional_person_row_from_dict(payload.get("wife_mother")),
+        unreconcilable_pairs=pairs,
+    )
+
+
+def _family_sheet_to_dict(sheet: _FamilySheet) -> dict:
+    return {
+        "husbands": _person_row_list_to_dict(sheet.husbands),
+        "wives": _person_row_list_to_dict(sheet.wives),
+        "children": _person_row_list_to_dict(sheet.children),
+        "husband_father": _optional_person_row_to_dict(sheet.husband_father),
+        "husband_mother": _optional_person_row_to_dict(sheet.husband_mother),
+        "wife_father": _optional_person_row_to_dict(sheet.wife_father),
+        "wife_mother": _optional_person_row_to_dict(sheet.wife_mother),
+        "extra_grandparents": _person_row_list_to_dict(sheet.extra_grandparents),
+        "couples": [_couple_to_dict(couple) for couple in sheet.couples],
+    }
+
+
+def _family_sheet_from_dict(data: object) -> _FamilySheet:
+    payload = _require_cache_object(data, what="family sheet")
+    _reject_unknown_cache_fields(
+        payload, _FAMILY_SHEET_FIELDS, what="family sheet"
+    )
+    couples_payload = payload.get("couples")
+    if not isinstance(couples_payload, list):
+        raise ValueError("family sheet couples is not a list")
+    return _FamilySheet(
+        husbands=_person_row_list_from_dict(
+            payload.get("husbands"), what="family sheet husbands"
+        ),
+        wives=_person_row_list_from_dict(
+            payload.get("wives"), what="family sheet wives"
+        ),
+        children=_person_row_list_from_dict(
+            payload.get("children"), what="family sheet children"
+        ),
+        husband_father=_optional_person_row_from_dict(
+            payload.get("husband_father")
+        ),
+        husband_mother=_optional_person_row_from_dict(
+            payload.get("husband_mother")
+        ),
+        wife_father=_optional_person_row_from_dict(payload.get("wife_father")),
+        wife_mother=_optional_person_row_from_dict(payload.get("wife_mother")),
+        extra_grandparents=_person_row_list_from_dict(
+            payload.get("extra_grandparents"),
+            what="family sheet extra_grandparents",
+        ),
+        couples=[_couple_from_dict(couple) for couple in couples_payload],
+    )
+
+
+#: Keys of the identity-preserving family-sheet payload used by the
+#: artifact-level ``_parsed_family_sheets`` serializer: the sheet's own
+#: fields plus the shared row pool every field references by index.
+_SHEET_GRAPH_FIELDS = ("rows", *_FAMILY_SHEET_FIELDS)
+
+
+def _family_sheet_graph_to_dict(sheet: _FamilySheet) -> dict:
+    """The sheet as an identity-preserving payload: one shared row pool.
+
+    The dataclass-level ``_family_sheet_to_dict`` writes every row inline,
+    so ``sheet.husbands[0]`` and ``couple.husband`` come back from disk as
+    two equal but DISTINCT objects. That is wrong for this artifact: the
+    parser's output graph deliberately shares row objects (one ``_PersonRow``
+    per source row, referenced from both ``sheet.children`` and
+    ``couple.children``), and the emission path relies on it -- the
+    ``id()``-keyed dedupe sets in ``_record_context_birth_data`` and
+    ``_family_sheet_candidates``, and the parent-child anchor's row
+    identity. Rebuilding the graph with duplicated rows silently changed
+    which parent-child edges the crawl emits (measured: a partially-named
+    parent stopped linking both placeholder children).
+
+    Instead, each distinct row object is written ONCE into ``rows`` and
+    every field holds indices into that pool, so deserialization restores
+    the same sharing. The row payloads themselves reuse the strict
+    ``_person_row_to_dict``.
+    """
+    rows: list[dict] = []
+    indices: dict[int, int] = {}
+
+    def _ref(row: _PersonRow | None) -> int | None:
+        if row is None:
+            return None
+        key = id(row)
+        index = indices.get(key)
+        if index is None:
+            index = len(rows)
+            indices[key] = index
+            rows.append(_person_row_to_dict(row))
+        return index
+
+    def _refs(values: list[_PersonRow]) -> list[int]:
+        return [_ref(value) for value in values]  # type: ignore[misc]
+
+    couples = [
+        {
+            "husband": _ref(couple.husband),
+            "extra_husbands": _refs(couple.extra_husbands),
+            "wives": _refs(couple.wives),
+            "children": _refs(couple.children),
+            "husband_father": _ref(couple.husband_father),
+            "husband_mother": _ref(couple.husband_mother),
+            "wife_father": _ref(couple.wife_father),
+            "wife_mother": _ref(couple.wife_mother),
+            "unreconcilable_pairs": [
+                [_ref(father), _ref(mother)]
+                for father, mother in couple.unreconcilable_pairs
+            ],
+        }
+        for couple in sheet.couples
+    ]
+    payload: dict[str, object] = {
+        "husbands": _refs(sheet.husbands),
+        "wives": _refs(sheet.wives),
+        "children": _refs(sheet.children),
+        "husband_father": _ref(sheet.husband_father),
+        "husband_mother": _ref(sheet.husband_mother),
+        "wife_father": _ref(sheet.wife_father),
+        "wife_mother": _ref(sheet.wife_mother),
+        "extra_grandparents": _refs(sheet.extra_grandparents),
+        "couples": couples,
+    }
+    payload["rows"] = rows
+    return payload
+
+
+def _family_sheet_graph_from_dict(data: object) -> _FamilySheet:
+    """Rebuild a sheet from ``_family_sheet_graph_to_dict``'s payload,
+    sharing one object per row index (the same strictness as the inline
+    serializers: unknown keys, wrong types and out-of-range indices all
+    raise ``ValueError``)."""
+    payload = _require_cache_object(data, what="family sheet")
+    _reject_unknown_cache_fields(payload, _SHEET_GRAPH_FIELDS, what="family sheet")
+    rows_payload = payload.get("rows")
+    if not isinstance(rows_payload, list):
+        raise ValueError("family sheet rows is not a list")
+    rows = [_person_row_from_dict(row) for row in rows_payload]
+
+    def _index(value: object, *, what: str) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{what} is not a row index")
+        if not 0 <= value < len(rows):
+            raise ValueError(f"{what} row index out of range")
+        return value
+
+    def _optional_row(value: object, *, what: str) -> _PersonRow | None:
+        if value is None:
+            return None
+        return rows[_index(value, what=what)]
+
+    def _row_list(value: object, *, what: str) -> list[_PersonRow]:
+        if not isinstance(value, list):
+            raise ValueError(f"{what} is not a list")
+        result: list[_PersonRow] = []
+        for entry in value:
+            if entry is None:
+                raise ValueError(f"{what} contains a null row")
+            result.append(rows[_index(entry, what=what)])
+        return result
+
+    couples_payload = payload.get("couples")
+    if not isinstance(couples_payload, list):
+        raise ValueError("family sheet couples is not a list")
+    couples: list[_Couple] = []
+    for couple_payload in couples_payload:
+        couple_payload = _require_cache_object(couple_payload, what="couple")
+        _reject_unknown_cache_fields(couple_payload, _COUPLE_FIELDS, what="couple")
+        pairs_payload = couple_payload.get("unreconcilable_pairs")
+        if not isinstance(pairs_payload, list):
+            raise ValueError("couple unreconcilable_pairs is not a list")
+        pairs: list[tuple[_PersonRow | None, _PersonRow | None]] = []
+        for entry in pairs_payload:
+            if not isinstance(entry, list):
+                raise ValueError("couple unreconcilable_pairs entry is not a list")
+            if len(entry) != 2:
+                raise ValueError(
+                    "couple unreconcilable_pairs entry is not a [father, mother] pair"
+                )
+            pairs.append(
+                (
+                    _optional_row(entry[0], what="couple unreconcilable pair father"),
+                    _optional_row(entry[1], what="couple unreconcilable pair mother"),
+                )
+            )
+        couples.append(
+            _Couple(
+                husband=_optional_row(couple_payload.get("husband"), what="couple husband"),
+                extra_husbands=_row_list(
+                    couple_payload.get("extra_husbands"), what="couple extra_husbands"
+                ),
+                wives=_row_list(couple_payload.get("wives"), what="couple wives"),
+                children=_row_list(
+                    couple_payload.get("children"), what="couple children"
+                ),
+                husband_father=_optional_row(
+                    couple_payload.get("husband_father"), what="couple husband_father"
+                ),
+                husband_mother=_optional_row(
+                    couple_payload.get("husband_mother"), what="couple husband_mother"
+                ),
+                wife_father=_optional_row(
+                    couple_payload.get("wife_father"), what="couple wife_father"
+                ),
+                wife_mother=_optional_row(
+                    couple_payload.get("wife_mother"), what="couple wife_mother"
+                ),
+                unreconcilable_pairs=pairs,
+            )
+        )
+    return _FamilySheet(
+        husbands=_row_list(payload.get("husbands"), what="family sheet husbands"),
+        wives=_row_list(payload.get("wives"), what="family sheet wives"),
+        children=_row_list(payload.get("children"), what="family sheet children"),
+        husband_father=_optional_row(
+            payload.get("husband_father"), what="family sheet husband_father"
+        ),
+        husband_mother=_optional_row(
+            payload.get("husband_mother"), what="family sheet husband_mother"
+        ),
+        wife_father=_optional_row(
+            payload.get("wife_father"), what="family sheet wife_father"
+        ),
+        wife_mother=_optional_row(
+            payload.get("wife_mother"), what="family sheet wife_mother"
+        ),
+        extra_grandparents=_row_list(
+            payload.get("extra_grandparents"), what="family sheet extra_grandparents"
+        ),
+        couples=couples,
+    )
+
+
+def _scan_blocks_to_dict(
+    blocks: tuple[
+        tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]
+    ],
+) -> dict:
+    """The four index-aligned scan-block tuples as JSON-ready lists."""
+    return {
+        name: list(values) for name, values in zip(_SCAN_BLOCK_FIELDS, blocks)
+    }
+
+
+def _scan_blocks_from_dict(
+    data: object,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    payload = _require_cache_object(data, what="scan_blocks")
+    _reject_unknown_cache_fields(payload, _SCAN_BLOCK_FIELDS, what="scan_blocks")
+    blocks: list[tuple[str, ...]] = []
+    for name in _SCAN_BLOCK_FIELDS:
+        values = payload.get(name)
+        if not isinstance(values, list):
+            raise ValueError(f"scan_blocks {name} is not a list")
+        for value in values:
+            if not isinstance(value, str):
+                raise ValueError(f"scan_blocks {name} contains a non-string")
+        blocks.append(tuple(values))
+    return (blocks[0], blocks[1], blocks[2], blocks[3])
+
+
+def _parsed_family_sheets_to_dict(
+    parsed: tuple[tuple[tuple[str, ...], _FamilySheet | None], ...],
+) -> list:
+    """The per-block ``[block_lines, sheet|None]`` entries, in block order.
+
+    Sheets go through the identity-preserving graph serializer, so the
+    parse's one-object-per-source-row sharing survives a disk round trip.
+    """
+    return [
+        [
+            list(block_lines),
+            None if sheet is None else _family_sheet_graph_to_dict(sheet),
+        ]
+        for block_lines, sheet in parsed
+    ]
+
+
+def _parsed_family_sheets_from_dict(
+    data: object,
+) -> tuple[tuple[tuple[str, ...], _FamilySheet | None], ...]:
+    if not isinstance(data, list):
+        raise ValueError("parsed_family_sheets is not a list")
+    entries: list[tuple[tuple[str, ...], _FamilySheet | None]] = []
+    for entry in data:
+        if not isinstance(entry, list):
+            raise ValueError("parsed_family_sheets entry is not a list")
+        if len(entry) != 2:
+            raise ValueError(
+                "parsed_family_sheets entry is not a [block_lines, sheet] pair"
+            )
+        block_lines, sheet_payload = entry
+        if not isinstance(block_lines, list):
+            raise ValueError("parsed_family_sheets entry lines is not a list")
+        for line in block_lines:
+            if not isinstance(line, str):
+                raise ValueError(
+                    "parsed_family_sheets entry lines contains a non-string"
+                )
+        sheet = (
+            None
+            if sheet_payload is None
+            else _family_sheet_graph_from_dict(sheet_payload)
+        )
+        entries.append((tuple(block_lines), sheet))
+    return tuple(entries)
+
+
+# -- disk layer -------------------------------------------------------------
+
+
+def _ensure_extraction_cache_directory(path: Path) -> None:
+    """Create ``path``, healing a broken symlink (mirrors ``cache_store``)."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except FileExistsError:
+        if path.is_symlink():
+            path.unlink()
+            path.mkdir(parents=True, exist_ok=True)
+        else:
+            raise
+
+
+def _read_extraction_entry(
+    base: Path | str,
+    identity_key: str,
+    artifact_name: str,
+    *,
+    expected_url: str,
+    expected_sha: str,
+    deserialize: Callable[[object], object] | None = None,
+) -> object | None:
+    """One persisted artifact payload, or ``None`` for a miss.
+
+    A missing file is an ordinary miss. Anything unreadable, unparseable or
+    not matching the requested identity (schema, content hash, URL, artifact
+    name) is reported once (path + reason only, never document content),
+    counted under ``corrupt`` and treated exactly like a miss -- a bad entry
+    can never crash a crawl or inject a half-artifact into the export.
+
+    Returns the raw JSON payload under ``artifact_name``. When
+    ``deserialize`` is given the payload must survive that strict
+    ``_*_from_dict`` serializer first, and the DESERIALIZED artifact is
+    returned: a payload the serializer refuses is counted under ``corrupt``
+    and returned as ``None``, so ``hit`` always means "a usable artifact was
+    loaded" rather than "the file parsed as JSON"."""
+    path = _extraction_cache_entry_path(base, identity_key, artifact_name)
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        _EXTRACTION_CACHE_STATS["miss"] += 1
+        return None
+    except OSError as exc:
+        _EXTRACTION_CACHE_STATS["corrupt"] += 1
+        _log.warning(
+            "extraction cache unreadable (ignored): path=%s error=%s",
+            path,
+            type(exc).__name__,
+        )
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("cache entry is not an object")
+        unknown = set(data) - {
+            "schema",
+            "source_sha256",
+            "document_url",
+            artifact_name,
+        }
+        if unknown:
+            raise ValueError(f"cache entry has unknown fields: {sorted(unknown)}")
+        if data.get("schema") != EXTRACTION_CACHE_SCHEMA:
+            raise ValueError("cache entry schema mismatch")
+        if data.get("source_sha256") != expected_sha:
+            raise ValueError("cache entry content hash mismatch")
+        if (data.get("document_url") or "") != (expected_url or ""):
+            raise ValueError("cache entry url mismatch")
+        if artifact_name not in data:
+            raise ValueError(f"cache entry has no {artifact_name} payload")
+    except ValueError as exc:
+        _EXTRACTION_CACHE_STATS["corrupt"] += 1
+        _log.warning(
+            "extraction cache corrupt (ignored): path=%s reason=%s", path, exc
+        )
+        return None
+    payload = data[artifact_name]
+    if deserialize is not None:
+        try:
+            artifact = deserialize(payload)
+        except (TypeError, ValueError) as exc:
+            _EXTRACTION_CACHE_STATS["corrupt"] += 1
+            _log.warning(
+                "extraction cache corrupt artifact (ignored): path=%s reason=%s",
+                path,
+                exc,
+            )
+            return None
+        _EXTRACTION_CACHE_STATS["hit"] += 1
+        return artifact
+    _EXTRACTION_CACHE_STATS["hit"] += 1
+    return payload
+
+
+def _write_extraction_entry(
+    base: Path | str,
+    identity_key: str,
+    artifact_name: str,
+    payload: object,
+    *,
+    document_url: str,
+    source_sha256: str,
+) -> None:
+    """Atomically replace one artifact entry; a failure is a warning, never
+    an error. The entry carries its own provenance so a file copied into
+    another key's slot is still refused on read."""
+    path = _extraction_cache_entry_path(base, identity_key, artifact_name)
+    try:
+        _ensure_extraction_cache_directory(path.parent)
+        entry = {
+            "schema": EXTRACTION_CACHE_SCHEMA,
+            "source_sha256": source_sha256,
+            "document_url": document_url or "",
+            artifact_name: payload,
+        }
+        serialized = json.dumps(entry, sort_keys=True, ensure_ascii=False)
+        tmp_path = path.with_name(path.name + ".tmp")
+        tmp_path.write_text(serialized, encoding="utf-8")
+        os.replace(tmp_path, path)
+    except (OSError, TypeError, ValueError) as exc:
+        _log.warning(
+            "extraction cache write failed (ignored): path=%s error=%s",
+            path,
+            type(exc).__name__,
+        )
+
+
+def _context_windows(
+    document_text: str,
+    subject_given: str,
+    subject_surname: str,
+    *,
+    document_url: str = "",
+    cache_dir: Path | str | None = None,
+) -> list[str]:
     """Text windows that mention the subject's given name or surname, for
     pattern matching to run near rather than blindly over a whole
     document.
@@ -3167,6 +4075,9 @@ def _context_windows(document_text: str, subject_given: str, subject_surname: st
     tests over the pre-normalized blocks plus the window assembly from
     the shared raw strings -- no per-subject split_paragraphs,
     whole-document splitlines, or per-block normalize calls remain here.
+    ``document_url``/``cache_dir`` are threaded straight to ``_scan_blocks``
+    (keyword-only, defaulting to no persistence), which is where the
+    cross-run disk cache lives.
     """
     _MAX_PARAGRAPH_LINES = 20
     norm_given = normalize_name(subject_given)
@@ -3188,7 +4099,9 @@ def _context_windows(document_text: str, subject_given: str, subject_surname: st
             bool(norm_given) and norm_given in norm_block
         )
 
-    paragraphs, paragraphs_norm, lines, lines_norm = _scan_blocks(document_text)
+    paragraphs, paragraphs_norm, lines, lines_norm = _scan_blocks(
+        document_text, *_extraction_memo_extra_args(document_url, cache_dir)
+    )
     if len(paragraphs) > 1:
         matched = [
             p
@@ -3430,12 +4343,15 @@ def extract_relatives(
 
     ``cache_dir`` is the response-cache root, forwarded to the
     non-Bessarabian seam so its parsed-document cache can memoise a parse
-    across the subjects who read the same document.  ``None`` -- every
-    direct caller, and a crawl with the cache disabled -- means no parsed
-    entry is read or written.  The seam's registered parsers are the only
-    source of non-Bessarabian facts here, and the candidates-only formats
-    (SPOUSE, RENZ) contribute no fact at all, so this call cannot add a graph
-    edge the family-sheet or register path did not already produce.
+    across the subjects who read the same document, and to the two
+    subject-independent extraction memos (``_scan_blocks``,
+    ``_parsed_family_sheets``) so their artifacts persist across runs.
+    ``None`` -- every direct caller, and a crawl with the cache disabled --
+    means no entry is read or written by either layer.  The seam's
+    registered parsers are the only source of non-Bessarabian facts here,
+    and the candidates-only formats (SPOUSE, RENZ) contribute no fact at
+    all, so this call cannot add a graph edge the family-sheet or register
+    path did not already produce.
 
     ``name_mentions_only`` (M078/S02) is the search-snippet guard: when the
     crawl processed only a search-result snippet for this document, the
@@ -3472,7 +4388,13 @@ def extract_relatives(
     prose_spouse_withheld_document = register_class_document or prose_layout_document
     withheld_spouse_candidates = 0
 
-    windows = _context_windows(document_text, subject_given, subject_surname)
+    windows = _context_windows(
+        document_text,
+        subject_given,
+        subject_surname,
+        document_url=document_url,
+        cache_dir=cache_dir,
+    )
     seen: set[tuple[str, str, str | None, str | None, str]] = set()
 
     for window in windows:
@@ -3542,7 +4464,13 @@ def extract_relatives(
             prose_layout_document, document_url,
         )
 
-    sheet_result = _family_sheet_candidates(document_text, subject_given, subject_surname, document_url)
+    sheet_result = _family_sheet_candidates(
+        document_text,
+        subject_given,
+        subject_surname,
+        document_url,
+        cache_dir=cache_dir,
+    )
     for candidate in sheet_result.candidates:
         # The dedup key carries the candidate's own birth data (only ever
         # set on a family-sheet spouse/sibling row) so two same-named

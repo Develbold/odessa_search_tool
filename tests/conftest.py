@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from odessa_tool import extraction, registers
+from odessa_tool import extraction, non_bessarabian, registers
 from odessa_tool.normalization import normalize_name
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -35,6 +35,9 @@ def clear_memos():
     extraction._parsed_family_sheets.cache_clear()
     extraction._record_context_birth_data.cache_clear()
     extraction._scan_blocks.cache_clear()
+    extraction.reset_extraction_cache_stats()
+    non_bessarabian._detect_registry_core_details.cache_clear()
+    non_bessarabian._detect_with_satellite_parsers.cache_clear()
     yield
     normalize_name.cache_clear()
     registers._parse_rows.cache_clear()
@@ -49,3 +52,6 @@ def clear_memos():
     extraction._parsed_family_sheets.cache_clear()
     extraction._record_context_birth_data.cache_clear()
     extraction._scan_blocks.cache_clear()
+    extraction.reset_extraction_cache_stats()
+    non_bessarabian._detect_registry_core_details.cache_clear()
+    non_bessarabian._detect_with_satellite_parsers.cache_clear()

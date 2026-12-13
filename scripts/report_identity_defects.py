@@ -451,6 +451,97 @@ Death-fact attribution counter (M069/S01)
     measurement-only: the withhold fix for this shape is outside M069's scope
     and remains a sibling finding.
 
+Register parent-pair scatter counter (M091/S01)
+-----------------------------------------------
+
+19. ``parent_pair_scatter_pairs`` -- one register row states one child and
+    one couple, and the export distributed that couple across two nodes of
+    the same child identity: one node carries only the register father edge,
+    the other only the register mother edge, both from the same document.
+    The shape is a register whose child appears in two rows with a day-level
+    birth-date difference beside a family sheet naming a third parent; the
+    father-side and mother-side facts each resolve the child independently
+    (the diverging site S01 pins in ``crawl.py``), so the record's own couple
+    lands on two same-identity nodes (``open_tasks.md`` section 104 records
+    the same shape as two nodes with one ``_STID``, one father edge and one
+    mother edge).
+
+    The population is every unordered pair of distinct exported ids that (a)
+    shares one non-empty content stable id (``stable_id``, the D150
+    cross-crawl identity) or, when the ``stable_id`` cell is empty, one
+    canonical name key; and (b) states at least one parent cell on at least
+    one side. The parent-cell gate keeps the population on the scatter's
+    surface -- a same-identity pair with no parent cells has no couple to
+    distribute and is counter 16's shape, not this one. The parent cells
+    (``father``/``mother``) are confidence-gated names, so they are read as
+    presence flags only, never compared or printed. The paired
+    ``document_url`` comes from the relationships CSV's parent-child rows, as
+    an intersection of the two sides' non-empty urls, because the father-side
+    node can carry more than one male parent edge (the register father plus
+    the sheet's father) and the record's couple is still the matching pair.
+
+    Each candidate pair lands in exactly one bucket, in this fixed precedence
+    order:
+
+    * ``stable_id_empty`` -- the pair shares a name key but no content stable
+      id was exported, so the shared-identity population cannot be
+      established (an export older than D150);
+    * ``direct_edge`` -- the two ids are already joined by an edge, so the
+      split is not an export shape to repair (the counter-7/16 refusal);
+    * ``both_parents_one_node`` -- both nodes state a father AND a mother
+      cell: the couple sits on each node, not distributed across them;
+    * ``non_complementary`` -- the pair is not exactly one father-only node
+      plus one mother-only node, or a stated single parent cell has no
+      parent-child edge at all;
+    * ``different_document`` -- both edges exist but state no url, or their
+      urls do not intersect: the complementary edges are not one record.
+
+    The remainder is the counted shape. Printed as
+    ``parent_pair_scatter_pairs <count> of <population> pairs`` followed by
+    the fixed ``parent_pair_scatter_refusals:`` line and a
+    ``parent_pair_scatter_digests:`` line carrying a short sha1 digest of each
+    counted pair's shared content stable id -- the durable, name-free token a
+    replay record quotes. Never a stable id, id, name, place, url or document
+    text (INV-05). The counter is deterministic: groups, members and digests
+    are all sorted.
+
+20. ``parent_pair_scatter_register_pairs`` -- the register-backed SPLIT of
+    counter 19, added in M091/S02 after a measured replay showed counter 19's
+    population is not register-sourced at all. Counter 19 classifies a pair
+    from the export CSV alone, so it cannot tell which parser produced the
+    edges: every parent-child fact routed through ``crawl.process_search_hit``
+    stamps ``pattern_name="family_sheet_parent_child_fact"`` whether the fact
+    came from a register parent cell or from a family sheet. The split
+    therefore reads the pair's shared document out of the review documents
+    store that sits beside the export and asks the register parser itself:
+
+    * ``register-table`` -- ``registers.is_columnar_register`` classifies the
+      document as a columnar vital-register table AND one of its three row
+      parsers (REG-FM, MARR, REG-P) yields at least one row, so register
+      parent-cell facts can exist in that document (the only class counted as
+      register-backed).  The class test is the crawl's own detector (D053),
+      not a Father/Mother header scan: REG-P's packed Parents column has no
+      such header and would otherwise be miscounted as a non-register
+      document;
+    * ``register-table-no-rows`` -- the class test says register table but no
+      row parses (the parser refused it);
+    * ``no-register-table`` -- the class test does not see a columnar
+      register table in the document;
+    * ``document-absent`` -- the store holds no entry for the cited url;
+    * ``no-document-store`` -- the export directory carries no
+      ``<base>_review_documents`` store, so nothing can be classified.
+
+    The test is an upper bound by construction: a document with no parsed
+    register row cannot have produced a register parent-cell fact, so a zero
+    here is proof that the counted pairs are not register scatter. A pair
+    cites several urls occasionally; the counter classifies the lexicographic
+    first of the shared urls so it stays deterministic. Printed as
+    ``parent_pair_scatter_register_pairs <register-backed> of <counted>
+    counted pairs`` followed by the fixed
+    ``parent_pair_scatter_document_classes:`` line, so the classes plus the
+    register count always explain a zero. Name-free: the classification reads
+    document text and emits only class names and counts.
+
 INV-05
 ------
 
@@ -472,6 +563,7 @@ relationship rows.
 | third_parent_rejections                    | 662                        |
 | duplicate_relationship_rows                | 893 extra over 702 pairs   |
 | impossible_parent_child_gap                | added after the 2026-11 run; first measured run is the baseline |
+| parent_pair_scatter_pairs                  | added after the 2026-11 run; first measured run is the baseline |
 
 The last four counters (``people_with_more_than_two_parents``,
 ``placeholder_surnames``, ``given_names_with_digits`` and
@@ -505,7 +597,11 @@ value in this table either; it measures the collision the spouse-generation
 withhold guard (M069/S02) retires, and its first measured baseline is
 recorded name-free in the M069/S01 record. The M069 plan calls it counter 15
 because the plan was written before counters 15 and 16 of this docstring
-existed; the printed label and the fields follow the plan verbatim.
+existed; the printed label and the fields follow the plan verbatim. The
+register parent-pair scatter counter (19) arrived with M091/S01 and has no
+value in this table either; it measures the shape S02/S03 retire (a record's
+couple split across two same-identity child nodes), and its first measured
+baseline is recorded name-free in ``docs/open_tasks.md``.
 
 Usage
 -----
@@ -561,6 +657,8 @@ import json
 import os
 import re
 import sys
+from typing import Callable
+
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -741,6 +839,53 @@ _MAX_FATHER_SON_YEAR_DELTA = 1
 # A family-sheet row transcribed twice carries the same siblings; fewer than
 # two co-children besides the pair is not that shape.
 MIN_CROSS_DOCUMENT_CO_CHILDREN = 2
+
+# M091/S01 register parent-pair scatter counter (module docstring counter 19).
+# Stable strings -- the tests pin them verbatim, and each candidate pair lands
+# in exactly one bucket, so the counted pairs plus the refusals always equal
+# the measured population. ``REFUSE_DIRECT_EDGE`` above is reused verbatim:
+# the same "already joined" refusal applies to a scatter pair.
+REFUSE_PPS_STABLE_ID_EMPTY = "stable_id_empty"
+REFUSE_PPS_BOTH_PARENTS_ONE_NODE = "both_parents_one_node"
+REFUSE_PPS_NON_COMPLEMENTARY = "non_complementary"
+REFUSE_PPS_DIFFERENT_DOCUMENT = "different_document"
+
+# The document classes counter 20 splits counter 19's counted pairs by
+# (M091/S02). Only ``register_table`` is register-backed: the register parser
+# reads a Father+Mother header AND at least one row from the pair's shared
+# document, which is the precondition for a register parent-cell fact to
+# exist. The others explain a zero without reading any document text out.
+DOCUMENT_CLASS_REGISTER_TABLE = "register_table"
+DOCUMENT_CLASS_REGISTER_TABLE_NO_ROWS = "register_table_no_rows"
+DOCUMENT_CLASS_NO_REGISTER_TABLE = "no_register_table"
+DOCUMENT_CLASS_DOCUMENT_ABSENT = "document_absent"
+DOCUMENT_CLASS_NO_DOCUMENT_STORE = "no_document_store"
+
+# Printed in this order so a zero register count is always accompanied by the
+# full histogram that explains it (deterministic, like every other bucket).
+PARENT_PAIR_DOCUMENT_CLASSES = (
+    DOCUMENT_CLASS_REGISTER_TABLE,
+    DOCUMENT_CLASS_REGISTER_TABLE_NO_ROWS,
+    DOCUMENT_CLASS_NO_REGISTER_TABLE,
+    DOCUMENT_CLASS_DOCUMENT_ABSENT,
+    DOCUMENT_CLASS_NO_DOCUMENT_STORE,
+)
+
+# The refusal buckets the report prints, in precedence order. As with the
+# father/son counter every bucket prints even when zero, so the counted pairs
+# plus the refusals reconcile to the measured population in one glance.
+_PPS_PRINTED_REFUSALS = (
+    REFUSE_PPS_STABLE_ID_EMPTY,
+    REFUSE_DIRECT_EDGE,
+    REFUSE_PPS_BOTH_PARENTS_ONE_NODE,
+    REFUSE_PPS_NON_COMPLEMENTARY,
+    REFUSE_PPS_DIFFERENT_DOCUMENT,
+)
+
+# The report prints a digest of the content stable id for each counted pair --
+# the cross-crawl token a later replay can match up -- never the stable id
+# itself and never a person id, name, place, URL or document text (INV-05).
+_SCATTER_DIGEST_CHARS = 12
 
 # M061: a union window is only meaningful from two stated births -- one birth
 # is a point, not a childbearing window, and comparing points would count a
@@ -941,6 +1086,21 @@ class Census:
     death_fact_birth_mismatch: int = 0
     death_fact_birth_mismatch_refusals: dict[str, int] = field(default_factory=dict)
     death_fact_birth_mismatch_entries: tuple[tuple[str, str], ...] = ()
+    # M091/S01 register parent-pair scatter shape. ``population`` is every
+    # candidate same-identity pair the counter examined; ``digests`` is the
+    # sha1 digest of the shared content stable id for each counted pair (the
+    # durable, name-free token the replay record carries), sorted and unique.
+    parent_pair_scatter_pairs: int = 0
+    parent_pair_scatter_population: int = 0
+    parent_pair_scatter_refusals: dict[str, int] = field(default_factory=dict)
+    parent_pair_scatter_digests: tuple[str, ...] = ()
+    # M091/S02 split of counter 19: how many of the counted pairs sit on a
+    # document the register parser actually reads rows from, plus the class
+    # histogram that explains a zero. Document-class names only, no text.
+    parent_pair_scatter_register_pairs: int = 0
+    parent_pair_scatter_document_classes: dict[str, int] = field(
+        default_factory=dict
+    )
     # Pair ids for --list-contamination-candidates. Never rendered by
     # format_report: the default output stays name-free and id-free.
     split_fragment_pairs: tuple[tuple[str, str], ...] = ()
@@ -1222,6 +1382,46 @@ def _evidence_name_cell(evidence: str) -> tuple[str, str] | None:
     if len(surname.split()) > _NAME_CELL_WORD_LIMIT or len(given.split()) > 1:
         return None
     return surname.casefold(), given.casefold()
+
+
+def _load_document_text_reader(
+    index_dir: Path, base_name: str
+) -> Callable[[str], str | None] | None:
+    """A url -> stored document text reader, or ``None`` without a store.
+
+    Counter 20 classifies the counted scatter pairs' shared documents with the
+    register parser, and that needs the document text the export's review
+    documents store keeps beside the CSVs (one JSON per document, named by the
+    document url's sha1). Returns ``None`` when no store exists, which the
+    counter reports as ``no_document_store`` rather than as a silent zero --
+    the census must never imply "no register rows" when it simply could not
+    read a document. The reader itself returns ``None`` for a url the store
+    does not hold and never raises: a missing or unreadable entry degrades one
+    pair's class, not the census.
+    """
+    candidates = (
+        [index_dir / f"{base_name}_review_documents"] if base_name else []
+    )
+    candidates.extend(sorted(index_dir.glob("*_review_documents")))
+    store = next((path for path in candidates if path.is_dir()), None)
+    if store is None:
+        return None
+
+    def read(url: str) -> str | None:
+        digest = hashlib.sha1(url.encode("utf-8")).hexdigest()
+        path = store / f"{digest}.json"
+        if not path.is_file():
+            return None
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        text = payload.get("text")
+        return text if isinstance(text, str) and text else None
+
+    return read
 
 
 def _load_review_index(
@@ -2826,6 +3026,292 @@ def _death_fact_birth_mismatch(
     return mismatches, dict(refusals), tuple(sorted(entries))
 
 
+# ---------------------------------------------------------------------------
+# Register parent-pair scatter counter (M091/S01, module docstring counter 19).
+# A register row states one child and one couple. When the same child is
+# exported twice under one content stable id and the record's couple is split
+# across the two nodes -- one carrying only the register father edge, the other
+# only the register mother edge, both from the same document -- the couple has
+# scattered. This counts that shape so S02/S03 have a before/after number, with
+# no name similarity, age heuristic or network (INV-02).
+# ---------------------------------------------------------------------------
+
+
+def _parent_child_edges_by_child(
+    relationship_rows: list[dict[str, str]],
+) -> dict[str, list[tuple[str, str]]]:
+    """child id -> [(parent id, document_url)] for every parent-child row.
+
+    ``_parents_by_child`` drops the evidence url, which is the one datum the
+    scatter test needs to prove the two complementary edges came from ONE
+    register record. An empty url stays an empty string here; the classifier
+    refuses it rather than treating two unknowns as a match.
+    """
+    edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for row in relationship_rows:
+        if row.get("relation_type") != "parent-child":
+            continue
+        parent_id = row.get("person_a_id", "")
+        child_id = row.get("person_b_id", "")
+        if parent_id and child_id:
+            edges[child_id].append((parent_id, row.get("document_url", "") or ""))
+    return edges
+
+
+def _parent_pair_cells(row: dict[str, str]) -> tuple[bool, bool]:
+    """(states a father cell, states a mother cell) for one exported person.
+
+    The people CSV's parent cells are confidence-gated *names*, so they are
+    read as presence flags only -- never compared to a person or printed.
+    """
+    return (
+        bool((row.get("father") or "").strip()),
+        bool((row.get("mother") or "").strip()),
+    )
+
+
+def _stable_id_digest(stable_id: str) -> str:
+    """A short, deterministic digest of one content stable id (INV-05).
+
+    The digest is what the report and the recorded reproduction carry: it
+    binds a later replay's pair without printing the stable id (itself a
+    content id over the name and vital data), a P<n> handle, a name, a place
+    or a document url.
+    """
+    return hashlib.sha1(stable_id.encode("utf-8")).hexdigest()[:_SCATTER_DIGEST_CHARS]
+
+
+def _parent_pair_scatter_bucket(
+    left: dict[str, str],
+    right: dict[str, str],
+    edges_by_child: dict[str, list[tuple[str, str]]],
+    direct_pairs: set[tuple[str, str]],
+) -> str | None:
+    """The refusal bucket for one candidate pair, or None when it counts.
+
+    Each pair lands in exactly one bucket in this fixed precedence order:
+
+    * ``direct_edge`` -- the two ids are already joined by an edge, so the
+      split is not an export shape to repair (the counter-7/16 refusal);
+    * ``both_parents_one_node`` -- both nodes state a father AND a mother
+      cell: the couple sits on each node, not distributed across them;
+    * ``non_complementary`` -- the pair is not exactly one father-only node
+      plus one mother-only node, or a stated single parent cell has no
+      parent-child edge at all (a stated cell with no edge is not the
+      evidenced complementary shape);
+    * ``different_document`` -- both edges exist but state no url, or their
+      urls do not intersect: the complementary edges are not one record.
+
+    The counted shape is the remainder: complementary single parent cells
+    whose parent-child edges share a non-empty ``document_url`` -- the
+    record's own couple distributed across two same-identity nodes.
+    """
+    left_id = left.get("id", "")
+    right_id = right.get("id", "")
+    if tuple(sorted((left_id, right_id))) in direct_pairs:
+        return REFUSE_DIRECT_EDGE
+
+    left_father, left_mother = _parent_pair_cells(left)
+    right_father, right_mother = _parent_pair_cells(right)
+    if left_father and left_mother and right_father and right_mother:
+        return REFUSE_PPS_BOTH_PARENTS_ONE_NODE
+
+    left_father_only = left_father and not left_mother
+    left_mother_only = left_mother and not left_father
+    right_father_only = right_father and not right_mother
+    right_mother_only = right_mother and not right_father
+    complementary = (left_father_only and right_mother_only) or (
+        left_mother_only and right_father_only
+    )
+    if not complementary:
+        return REFUSE_PPS_NON_COMPLEMENTARY
+
+    father_side, mother_side = (
+        (left, right) if left_father_only else (right, left)
+    )
+    father_urls = {
+        url.strip()
+        for _parent_id, url in edges_by_child.get(father_side.get("id", ""), [])
+        if url.strip()
+    }
+    mother_urls = {
+        url.strip()
+        for _parent_id, url in edges_by_child.get(mother_side.get("id", ""), [])
+        if url.strip()
+    }
+    if not father_urls or not mother_urls:
+        return REFUSE_PPS_NON_COMPLEMENTARY
+    if not (father_urls & mother_urls):
+        return REFUSE_PPS_DIFFERENT_DOCUMENT
+    return None
+
+
+def _parent_pair_document_class(
+    left: dict[str, str],
+    right: dict[str, str],
+    edges_by_child: dict[str, list[tuple[str, str]]],
+    document_text: Callable[[str], str | None] | None,
+) -> str:
+    """Counter 20's class for one counted pair's shared document.
+
+    Reads the pair's shared document text through ``document_text`` and asks
+    the register parser itself whether that document yields rows at all. Only
+    ``register_table`` is register-backed -- a document the parser reads a
+    Father+Mother header AND at least one row from, the precondition for a
+    register parent-cell fact to exist. The helper never returns text, a url
+    or a name: only one of the fixed class strings (INV-05).
+    """
+    if document_text is None:
+        return DOCUMENT_CLASS_NO_DOCUMENT_STORE
+    left_father, left_mother = _parent_pair_cells(left)
+    right_father, right_mother = _parent_pair_cells(right)
+    if left_father and not left_mother:
+        father_side, mother_side = left, right
+    elif right_father and not right_mother:
+        father_side, mother_side = right, left
+    else:
+        # Not the complementary shape; the caller only classifies counted
+        # pairs, so this is unreachable in practice and stays honest anyway.
+        father_side, mother_side = left, right
+    father_urls = {
+        url.strip()
+        for _parent_id, url in edges_by_child.get(father_side.get("id", ""), [])
+        if url.strip()
+    }
+    mother_urls = {
+        url.strip()
+        for _parent_id, url in edges_by_child.get(mother_side.get("id", ""), [])
+        if url.strip()
+    }
+    shared = sorted(father_urls & mother_urls)
+    text = document_text(shared[0]) if shared else None
+    if not text:
+        return DOCUMENT_CLASS_DOCUMENT_ABSENT
+    # Lazy import: the census keeps its package surface minimal, and the
+    # register parser is only needed when a documents store is supplied.
+    from odessa_tool import registers
+
+    # The crawl's own class detector (D053), not a header scan: REG-P packs
+    # both parents into one column and carries no Father+Mother header, so a
+    # header-based test would report a false "not a register".
+    if not registers.is_columnar_register(text):
+        return DOCUMENT_CLASS_NO_REGISTER_TABLE
+    # All three register layouts the crawl reads: REG-FM (Father/Mother
+    # columns), MARR (marriage rows) and REG-P (one packed Parents column).
+    # Testing REG-FM's row parser alone would call every REG-P document a
+    # header-less non-register.
+    if not (
+        registers._parse_rows(text)
+        or registers._parse_marr_rows(text)
+        or registers._parse_reg_p_rows(text)
+    ):
+        return DOCUMENT_CLASS_REGISTER_TABLE_NO_ROWS
+    return DOCUMENT_CLASS_REGISTER_TABLE
+
+
+def _parent_pair_scatter_pairs(
+    people_rows: list[dict[str, str]],
+    relationship_rows: list[dict[str, str]],
+    document_text: Callable[[str], str | None] | None = None,
+) -> tuple[
+    int, int, dict[str, int], tuple[str, ...], int, dict[str, int]
+]:
+    """(counted, population, refusals, digests, register-backed, classes).
+
+    The first four values are counter 19 exactly as it has always been
+    measured. The last two are counter 20's split: the number of counted
+    pairs whose shared document the register parser reads a row from, and the
+    document-class histogram that explains it (see the module docstring).
+    ``document_text`` maps a document url to its stored text; ``None`` means
+    the export carries no documents store, so nothing can be classified and
+    every counted pair lands in ``no-document-store``.
+
+    The population is every unordered pair of distinct exported ids that (a)
+    shares one non-empty content stable id -- ``stable_id``, the D150
+    cross-crawl identity -- or, when the ``stable_id`` cell is empty (an
+    export older than D150, or a row that never carried the column), shares
+    one canonical name key; and (b) states at least one parent cell on at
+    least one side. The parent-cell gate keeps the population on the
+    scatter's surface: a same-identity pair with no parent cells has no
+    couple to distribute and is counter 16's shape, not this one.
+
+    An empty ``stable_id`` pair is refused as ``stable_id_empty``: the
+    milestone's identity is the shared content id, so a pair without one is
+    unmeasurable even when the name key matches. Every other pair is
+    classified by :func:`_parent_pair_scatter_bucket`.
+
+    So the counted pairs plus the refusals always equal the printed
+    population and a zero is explained. The digests are the sorted, unique
+    :func:`_stable_id_digest` values of counted pairs' shared stable ids --
+    never a stable id, id, name, place, url or document text (INV-05), and
+    deterministic because groups, members and digests are all sorted.
+    """
+    refusals: Counter[str] = Counter()
+    counted = 0
+    population = 0
+    digests: set[str] = set()
+    register_backed = 0
+    document_classes: Counter[str] = Counter()
+    direct_pairs = _direct_pairs(relationship_rows)
+    edges_by_child = _parent_child_edges_by_child(relationship_rows)
+
+    by_stable: dict[str, list[dict[str, str]]] = defaultdict(list)
+    empty_by_name: dict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
+    for row in people_rows:
+        if not row.get("id"):
+            continue
+        father, mother = _parent_pair_cells(row)
+        if not father and not mother:
+            continue
+        stable_id = (row.get("stable_id") or "").strip()
+        if stable_id:
+            by_stable[stable_id].append(row)
+            continue
+        key = _census_identity_key(row)
+        if key is not None:
+            empty_by_name[key].append(row)
+
+    for stable_id in sorted(by_stable):
+        members = sorted(by_stable[stable_id], key=lambda item: item.get("id", ""))
+        for index, left in enumerate(members):
+            for right in members[index + 1:]:
+                population += 1
+                bucket = _parent_pair_scatter_bucket(
+                    left, right, edges_by_child, direct_pairs
+                )
+                if bucket is None:
+                    counted += 1
+                    digests.add(_stable_id_digest(stable_id))
+                    document_class = _parent_pair_document_class(
+                        left, right, edges_by_child, document_text
+                    )
+                    document_classes[document_class] += 1
+                    if document_class == DOCUMENT_CLASS_REGISTER_TABLE:
+                        register_backed += 1
+                else:
+                    refusals[bucket] += 1
+
+    # An export without content ids cannot establish the shared-identity
+    # population; same-named pairs are still counted as refusals so the
+    # report explains the missing measurement instead of printing a silent
+    # zero.
+    for key in sorted(empty_by_name):
+        members = sorted(empty_by_name[key], key=lambda item: item.get("id", ""))
+        for index, left in enumerate(members):
+            for right in members[index + 1:]:
+                population += 1
+                refusals[REFUSE_PPS_STABLE_ID_EMPTY] += 1
+
+    return (
+        counted,
+        population,
+        dict(refusals),
+        tuple(sorted(digests)),
+        register_backed,
+        dict(document_classes),
+    )
+
+
 def census(
     people_rows: list[dict[str, str]],
     relationship_rows: list[dict[str, str]],
@@ -2835,6 +3321,7 @@ def census(
     fact_evidence: dict[tuple[str, str], str] | None = None,
     review_warnings: dict[str, list[str]] | None = None,
     marriage_records: list[dict[str, str]] | None = None,
+    document_text: Callable[[str], str | None] | None = None,
 ) -> Census:
     parents = _parents_by_child(relationship_rows)
     sibling_pairs = _sibling_pairs(relationship_rows)
@@ -2921,6 +3408,16 @@ def census(
         death_mismatch_refusals,
         death_mismatch_entries,
     ) = _death_fact_birth_mismatch(people_rows, fact_evidence)
+    (
+        scatter_count,
+        scatter_population,
+        scatter_refusals,
+        scatter_digests,
+        scatter_register_pairs,
+        scatter_document_classes,
+    ) = _parent_pair_scatter_pairs(
+        people_rows, relationship_rows, document_text,
+    )
     return Census(
         people_rows=len([r for r in people_rows if r.get("id")]),
         relationship_rows=len(
@@ -2982,6 +3479,12 @@ def census(
         death_fact_birth_mismatch=death_mismatch_count,
         death_fact_birth_mismatch_refusals=death_mismatch_refusals,
         death_fact_birth_mismatch_entries=death_mismatch_entries,
+        parent_pair_scatter_pairs=scatter_count,
+        parent_pair_scatter_population=scatter_population,
+        parent_pair_scatter_refusals=scatter_refusals,
+        parent_pair_scatter_digests=scatter_digests,
+        parent_pair_scatter_register_pairs=scatter_register_pairs,
+        parent_pair_scatter_document_classes=scatter_document_classes,
         split_fragment_pairs=tuple(sorted(split_pairs)),
         borrowed_fact_entries=tuple(sorted(set(borrowed_entries))),
         spouse_conflict_pairs=tuple(sorted(set(conflict_pairs))),
@@ -3103,6 +3606,35 @@ def format_report(result: Census, with_baseline: bool = False) -> str:
         _refusal_line(
             "death_fact_birth_mismatch",
             result.death_fact_birth_mismatch_refusals,
+        ),
+        # M091/S01: the register parent-pair scatter counter. The count line
+        # prints the population it was measured against; the refusal line
+        # prints every bucket in precedence order; the digest line carries a
+        # short digest of each counted pair's shared content stable id so a
+        # replay can be matched up -- never a stable id, name, place or url.
+        "parent_pair_scatter_pairs "
+        f"{result.parent_pair_scatter_pairs} of "
+        f"{result.parent_pair_scatter_population} pairs",
+        "parent_pair_scatter_refusals: "
+        + " ".join(
+            f"{reason}={result.parent_pair_scatter_refusals.get(reason, 0)}"
+            for reason in _PPS_PRINTED_REFUSALS
+        ),
+        "parent_pair_scatter_digests: "
+        + " ".join(result.parent_pair_scatter_digests),
+        # M091/S02: the register-backed split of counter 19. Counter 19 reads
+        # the export CSV only and cannot tell which parser produced an edge
+        # (every pcf edge stamps the family-sheet pattern), so this line
+        # classifies the counted pairs' shared documents with the register
+        # parser. The class histogram always prints, so a zero register count
+        # is explained rather than asserted.
+        "parent_pair_scatter_register_pairs "
+        f"{result.parent_pair_scatter_register_pairs} of "
+        f"{result.parent_pair_scatter_pairs} counted pairs",
+        "parent_pair_scatter_document_classes: "
+        + " ".join(
+            f"{cls}={result.parent_pair_scatter_document_classes.get(cls, 0)}"
+            for cls in PARENT_PAIR_DOCUMENT_CLASSES
         ),
         f"reference_baseline: {_BASELINE_LABEL} (numbers in the module docstring)",
     ]
@@ -3438,6 +3970,7 @@ def main(argv: list[str] | None = None) -> int:
             people_path.parent, ""
         )
 
+    document_text = _load_document_text_reader(people_path.parent, "")
     result = census(
         people_rows,
         relationship_rows,
@@ -3447,6 +3980,7 @@ def main(argv: list[str] | None = None) -> int:
         fact_evidence=fact_evidence,
         review_warnings=review_warnings,
         marriage_records=marriage_records,
+        document_text=document_text,
     )
     sys.stdout.write(format_report(result, with_baseline=args.with_baseline))
     if args.list_contamination_candidates:
