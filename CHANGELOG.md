@@ -28,6 +28,23 @@ milestone detail.
   (`tests/test_m092_zero_miss_certificate.py`) asserts a green `--on-miss
   abort` replay once the operator-generated certificate exists, and
   loud-skips (never passes) while it is absent.
+- **Persistent extraction cache (M090).** The subject-independent
+  per-document extraction parses -- family-group sheets, scan blocks,
+  record-context maps -- now persist across runs under
+  `<cache_dir>/extraction_cache/`, keyed on `(document_url, cache version,
+  sha256(document_text))`; warm runs reuse them byte-identically and
+  `--no-cache` runs are unchanged. Registry-core and satellite-detection
+  chains are memoized per document.
+
+### Changed
+
+- **Child-identity resolution refinements (M091).** The parent-conflict
+  child-identity resolver's entry gate is now statement-atomic, and a
+  register row's two parent statements reach the primary
+  child-identity-suffix computation as a pair. Exported graphs can differ
+  from 0.6.0 where a row's parent pair previously scattered across
+  same-identity sibling nodes; the measured before/after is recorded in
+  `docs/open_tasks.md` §106–§108.
 
 ### Fixed
 
