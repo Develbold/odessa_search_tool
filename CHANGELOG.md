@@ -4,6 +4,30 @@ Notable user-facing changes, newest first. The v0.2.0 and v0.3.0 release
 records are in `docs/open_tasks.md` §90–§91; §92 onward holds the later
 milestone detail.
 
+## 0.7.1 — 2026-12-14
+
+### Added
+
+- **Curated place-enrichment dataset.** `odessa_tool/data/place_enrichment.json`
+  ships beside `name_variants.json`: one row per canonical `place_groups`
+  spelling group — 359 rows in total, 149 of them enriched with the place's
+  current name, coordinates (latitude/longitude), a Wikipedia reference where
+  one exists, and `place_type`; the other 210 rows are canonical-only with
+  their unconfirmed fields omitted. Every row carries its own provenance.
+
+- **Per-category `orders` name-list (FR-04).** The structured per-category
+  search-outcome record in `<base>_search_outcomes.json` now carries the
+  `orders` name-list alongside the counts, completing the previously
+  counts-only record; a category with zero search attempts yields an empty
+  list, never `null`.
+
+### Verification
+
+- `tests/test_place_enrichment.py` pins the dataset contract (one row per
+  canonical group, omit-empty encoding, provenance) and
+  `tests/test_search_outcomes.py` pins the `orders` name-list, including the
+  empty-list case.
+
 ## 0.7.0 — 2026-12-13
 
 ### Added
