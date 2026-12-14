@@ -60,11 +60,13 @@ released tag; the engine test suite was executed at the tag — 5434 passed,
 - FR-06 structured terminal run summary — **delivered**
   (`RUN_SUMMARY_SUFFIX`/`write_run_summary`,
   `crawl.py:6010,6155,6965-6988`; commands `99e11cb`, `29321a8`).
-- FR-04 per-category search outcome events — **partial**: the counts-only
-  record `{"category","orders_attempted","hits","kept","outcome"}` plus
-  `<base>_search_outcomes.json` landed (commands `f2384f6`, `4f42863`); the
-  asked `orders` name list is intentionally not recorded (INV-05
-  counts-only). Follow-up issue: #40 (filed 2026-12-11).
+- FR-04 per-category search outcome events — **delivered**: the per-category
+  record `{"category","orders","orders_attempted","hits","kept","outcome"}`
+  plus `<base>_search_outcomes.json` landed (commands `f2384f6`, `4f42863`);
+  the asked `orders` name list is now recorded (PR #49), carrying the
+  orders the caller itself supplied as its only name values -- the FR-04
+  spec's own INV-05 wording at :273-274. Follow-up issue #40 is closed by
+  this delivery.
 
 ---
 

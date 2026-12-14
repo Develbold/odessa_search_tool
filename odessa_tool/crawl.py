@@ -6247,12 +6247,13 @@ def write_tier_histogram(
 
 
 def _write_counts_json(payload: dict, path: Path) -> dict:
-    """Write one counts-only payload as fixed-indent JSON at ``path``.
+    """Write one payload as fixed-indent JSON at ``path``.
 
-    The shared body of the three outcome writers: deterministic bytes
-    (re-running an unchanged crawl reproduces the file byte-for-byte), the
-    parent directory created when absent, a trailing newline, and the payload
-    returned so the caller can log the counts without re-reading.
+    The shared fixed-key, byte-deterministic payload body of the three
+    outcome writers: deterministic bytes (re-running an unchanged crawl
+    reproduces the file byte-for-byte), the parent directory created when
+    absent, a trailing newline, and the payload returned so the caller can
+    log the counts without re-reading.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -6273,15 +6274,15 @@ def write_search_outcomes(records: list[dict], path: Path) -> dict:
     hand-parsing the per-order WARNING/INFO log stream when a category
     silently yielded zero hits or died on a request error.
 
-    No row text is recorded anywhere: a category display name, the caller's
-    own search orders, integer counts and an outcome enum only.  The only
-    name values are the orders the caller already supplied as search
-    subjects, never a discovered name, hit title or snippet (INV-05-safe, so
-    it is safe to leave on for every run).  Same contract as
-    ``write_tier_histogram``: fixed key order, deterministic bytes
-    (re-running an unchanged crawl reproduces the file byte-for-byte), parent
-    directory created when absent, and the payload returned so the caller can
-    log the counts without re-reading.
+    The only name values are the search orders the caller itself supplied as
+    its subjects (in a multi-person crawl these include relatives the crawl
+    discovered), never a hit title, snippet or row text: like the tier
+    histogram, this is a name-bearing personal-data file in the gitignored
+    output directory, never a tracked fixture (INV-05).  Same contract as
+    ``write_tier_histogram`` and ``write_fetch_outcomes``: fixed key order,
+    deterministic bytes (re-running an unchanged crawl reproduces the file
+    byte-for-byte), parent directory created when absent, and the payload
+    returned so the caller can log the counts without re-reading.
     """
     return _write_counts_json({"categories": records}, path)
 
@@ -7050,11 +7051,7 @@ def run_crawl(
     # histogram.  Before this, a category that yielded nothing was only
     # visible by hand-parsing the per-order WARNING/INFO stream, and a
     # category whose orders all died on request errors was indistinguishable
-    # from a genuinely empty one.  Category display name, the caller's own
-    # search orders, integer counts and an outcome enum, never a hit title,
-    # snippet or row text -- so it is INV-05-safe to leave on for every run.
-    # Same failure contract as the tier histogram: a write error is one
-    # WARNING and never fails the crawl.
+    # from a genuinely empty one.  Name-bearing artefact (see write_search_outcomes); a write error is one WARNING and never fails the crawl.
     try:
         outcomes_path = (
             config.output_dir / f"{config.export_base_name}{SEARCH_OUTCOMES_SUFFIX}"

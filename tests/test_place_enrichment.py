@@ -3,12 +3,13 @@
 `odessa_tool/data/place_enrichment.json` is the static mapping from a
 canonical `place_groups` spelling to the place's current name, coordinates,
 Wikipedia reference and place type, with a per-row provenance record. The
-suite pins the four dataset contracts the milestone's edge rulings name:
+suite pins the three dataset contracts the milestone's edge rulings name:
 
 * E1 -- unconfirmed fields are OMITTED, never null/empty placeholders, and
   every row carries a provenance record in the dataset format;
-* E2 -- canonical spellings compare under NFC normalization, casefold and
-  whitespace collapse (`normalize_place_title`'s rule);
+* E2 -- canonical spellings compare under the pinned key form -- NFC
+  normalization, casefold and whitespace collapse, pinned by `place_key` in
+  this file;
 * E3 -- one row per canonical spelling group, keyed by the group's
   first-listed spelling verbatim, so no variant gets its own duplicate row.
 
@@ -106,7 +107,7 @@ def test_canonical_form_is_nfc_casefold_whitespace() -> None:
     dataset = rows()
     keys = [place_key(row["canonical"]) for row in dataset]
     assert len(keys) == len(set(keys))
-    assert all(unicodedata.normalize("NFC", row["canonical"]) for row in dataset)
+    assert all(unicodedata.normalize("NFC", row["canonical"]) == row["canonical"] for row in dataset)
     for group in groups:
         assert place_key(group[0]) in set(keys)
     # The pinned form collapses only NFC/case/whitespace differences.
@@ -139,7 +140,8 @@ def test_provenance_format_is_per_row_source_record() -> None:
 
 
 def test_confirmed_fields_carry_plausible_values() -> None:
-    """Coordinates, references and place types are shaped as Contract A says."""
+    """Coordinates are paired in-range decimal strings, references are
+    ``https://`` Wikipedia URLs, and place types are known Gramps names."""
     for row in rows():
         if "lat" in row:
             assert COORD_RE.match(row["lat"]), row

@@ -106,12 +106,14 @@ class PoliteSession:
         self.request_count = 0
         self.cache_hit_count = 0
         # Per-run per-category search telemetry (R143 / FR-04):
-        # ``search_outcomes`` receives one counts-only record per category
-        # searched (see site.search_all_categories) and
-        # ``search_error_kinds`` receives the exception type name for every
-        # swallowed per-request network/HTTP failure, so a category whose
-        # orders all failed is distinguishable from a genuinely empty one.
-        # Both leave the session only as data; no person text is recorded.
+        # ``search_outcomes`` receives one ``{category, the caller's search
+        # orders, counts, outcome}`` record per category searched (see
+        # site.search_all_categories) and ``search_error_kinds`` receives the
+        # exception type name for every swallowed per-request network/HTTP
+        # failure, so a category whose orders all failed is distinguishable
+        # from a genuinely empty one.  ``search_outcomes`` names the searched
+        # subjects: a name-bearing personal-data artefact in the gitignored
+        # output directory, never a tracked fixture (INV-05).
         self.search_outcomes: list[dict] = []
         self.search_error_kinds: list[str] = []
         # Per-document fetch telemetry (R144 / FR-05): ``fetch_outcomes``

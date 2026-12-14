@@ -7,9 +7,10 @@ HTTP error -- but it logs a WARNING and returns ``[]``, which is
 indistinguishable from a genuinely empty result.  These tests pin the
 per-category records that close that gap: one per searched category with an
 ``empty`` / ``kept`` / ``error`` outcome, the attempted search orders (the
-caller's own subjects, never a discovered name), and the exception-kind
-list that lets the error case be recognised without storing any message
-text.
+caller-supplied search subjects -- in a multi-person crawl, crawl-discovered
+relatives included -- never hit titles, snippets or row text), and the
+exception-kind list that lets the error case be recognised without storing
+any message text.
 """
 
 from __future__ import annotations
@@ -375,7 +376,7 @@ def test_writer_shape_is_category_orders_and_counts_only(tmp_path):
 
 
 def test_a_category_with_zero_search_attempts_persists_an_empty_orders_list(tmp_path):
-    """E11: zero attempts is an empty list -- never ``None``, never a failure."""
+    """Zero attempts is an empty list -- never ``None``, never a failure."""
     record = {
         "category": "History Books",
         "orders": [],
@@ -431,8 +432,12 @@ class _Transport:
         self.searches.append((given, surname))
         session.search_outcomes.append({
             "category": "Bessarabian Collection",
-            "orders": [f"{given} {surname}", f"{surname} {given}"],
-            "orders_attempted": 2,
+            "orders": [
+                f"{given} {surname}",
+                f"{surname} {given}",
+                f"{given} w/{site.PROXIMITY_SEARCH_WINDOW} {surname}",
+            ],
+            "orders_attempted": 3,
             "hits": 1,
             "kept": 1,
             "outcome": "kept",
