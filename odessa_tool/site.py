@@ -282,10 +282,15 @@ def search_all_categories(
         if outcomes is not None:
             category_errors = error_kinds[before:] if error_kinds is not None else []
             outcome = "error" if category_errors else ("kept" if kept else "empty")
-            # Counts-only record: category display name, integer counts and
-            # an outcome enum -- no search name, title, snippet or row text.
+            # The orders are the search subjects the caller passed for this category
+            # -- in a multi-person crawl these include relatives the crawl itself
+            # discovered -- never a hit title, snippet or row text. The record is a
+            # name-bearing personal-data artefact in the gitignored output directory,
+            # never a tracked fixture (INV-05). ``orders`` is a list either way,
+            # never ``None``.
             outcomes.append({
                 "category": category_display,
+                "orders": list(queries),
                 "orders_attempted": len(queries),
                 "hits": total_hits,
                 "kept": len(kept),

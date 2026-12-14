@@ -176,7 +176,8 @@ def _install_real_fetch_transport(monkeypatch) -> None:
         # Mirror the real seam's per-category telemetry record.
         session.search_outcomes.append({
             "category": "Bessarabian Collection",
-            "orders_attempted": 1,
+            "orders": [f"{given} {surname}", f"{surname} {given}"],
+            "orders_attempted": 2,
             "hits": len(hits),
             "kept": len(hits),
             "outcome": "kept" if hits else "empty",
