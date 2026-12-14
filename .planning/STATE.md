@@ -17,7 +17,7 @@ progress:
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 1 (Eligibility design contract) — not started
 Plan: —
-Status: Defining requirements
-Last activity: 2026-12-14 — Milestone v0.8.0 started
+Status: Roadmap approved; ready to plan Phase 1
+Last activity: 2026-12-14 — Milestone v0.8.0 roadmap created (4 phases)
