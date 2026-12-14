@@ -13096,3 +13096,89 @@ counts-only; the live healing itself remains the operator's step.
    113's milestone decision). Record the count here as open work rather than
    weakening the certificate; no `http_error` has been observed in any warm
    round so far (live corpus: 4,827 kept + 6,967 empty + 0 error).
+
+### 114.1 addendum — the operator warm continuation: the closure finding and a corrected loop reading (2026-12-14)
+
+The loop was continued by the operator on 2026-12-13/14 (v0.7.0 tree) on the pinned
+review subject, into the operator checkout's `.odessa_cache`. Per-round artifacts
+live under `odessa_results/M092_rewarm_record/` (gitignored; per round a
+`misses.jsonl`, plus `replay.json`/`warm.json` reports and a `miss_count.txt`).
+No names, places or document text below; the counts are measured.
+
+**Rounds completed** (section-114 recipe; the last used `--max-requests 100000`):
+
+| pass | searched people | graph people | category searches | cache-served | not-in-cache (live / warm-need) | requests used |
+|---|---|---|---|---|---|---|
+| 2026-12-11 standing corpus (live, pre-v0.7.0) | (not recorded) | 21,765 | 11,794 | 30,356 | 5,041 | 5,041 |
+| continuation r1 (budget 5,000) | 1,129 | 26,281 | 18,066 | 50,177 | 5,049 | 5,048 |
+| continuation r2 (budget 5,000) | 1,289 | 32,365 | 20,630 | 57,878 | 5,049 (5,028 unique) | 5,048 |
+| continuation fullmap (budget 100,000) | 3,714 | 45,892 | 59,434 | 79,302 | 100,049 (100,012 unique POST, 3 unique GET) | 100,048 |
+
+**Warm passes.** Round-A warm healed all 5,049 recorded entries (two resumable
+passes; 5,041 unique, `http_error=0`, `network_failed=0`). Round-B warm healed
+all 5,049 (5,028 unique + 21 already-cached duplicate lines; 0/0 again). About
+10,069 unique search POSTs ran live in total, at the 1.0 s delay through the
+real `PoliteSession`. The warm/record key identity is confirmed twice by
+subsequent replays serving the healed forms (cache hits 50,177 -> 55,222 on the
+abort certificate; 57,878 -> 79,302 into the fullmap pass).
+
+**The continuation inventories are new, not tails.** r2's 5,028 unique forms
+share zero identities with r1's 5,041: each completed/healed round unlocks ~160
+further searched people (~5,000 forms) — per-round discovery under the clamp,
+not a shrinking tail.
+
+**Corrected readings of this section's own round counts.**
+
+- An `empty404` miss consumes a request slot, so a completed record round's miss
+  count is the **budget clamp** (5,048 used at budget 5,000; 100,048 at
+  100,000), not a convergence signal.
+- The section-114 round-2 record (386 misses) was a **crash-truncated partial
+  traversal** (it is the round that exposed the `split_full_name` crash): it
+  never completed. The recorded trend 5,049 -> 386 -> 48 therefore mixed a
+  partial with completed clamped rounds and **overstated convergence**; both
+  completed rounds (round 1 and round 3) ended clamped at 5,049.
+- The 2026-12-12 morning engine's form set is **wholly disjoint** from the
+  evening engine's: `round1_misses.jsonl` (5,040 unique) and
+  `round3_misses.jsonl` (5,041 unique) share zero form identities. The engine
+  change between the two rounds replaced the request set wholesale — so the
+  matching miss counts are a clamp artifact, not corroboration — and the
+  section-114 round-1 warm healed forms the current engine no longer requests.
+- The section-114 round-3 recording was never warmed (no `round3_warm.json`
+  under `M092_rounds/`); this continuation heated that inventory (identical to
+  continuation r1) in full.
+
+**Closure finding.** The fullmap pass still ended at its (raised) budget line
+with **100,049** misses recorded: the remaining inventory exceeds 100,000
+entries. Every category search issues 3 POSTs (5,049/1,686 error-category
+searches in r2; 100,049/33,466 in fullmap — both measures ~3.0), i.e. ~48 POSTs
+per searched person (59,434 x 3 / 3,714). Across the enriching rounds the
+marriage-reachable graph grew 21,765 -> 26,281 -> 32,365 -> 45,892 people, where
+the survey-of-corpus note measures the site at ~46,000 individuals — the
+traversal closure has become the corpus itself ("connected only through
+marriage" alone: 34,416). Warming the remaining inventory is of order 2x10^5
+live POSTs (~3-5 days at the 1.0 s delay); no further warm ran after round B,
+pending an operator decision. Also new: 3 unique document-GET misses (5 recorded
+lines) appeared for the first time — documents reachable only through healed
+search content; the warmer heals GETs identically.
+
+**Current state.** The operator cache fully covers the r1 and r2 inventories
+(both warm reports exit 0) and does NOT cover the fullmap inventory. The
+certificate attempt of 2026-12-13 15:33 (section-114 posture, budget 5,000)
+aborted honestly 2h02m in (55,222 hits, 1 miss, exit 1;
+`M092_certificate/replay_report.json`; the morning's aborted report is preserved
+as `replay_report.aborted.v0.7.0.json`). A green M092 certificate at this
+posture is economically out of reach for this subject without an operator
+decision. Open, owned alternatives (pick up here): (a) re-pin the operator
+posture smaller (e.g. the section-89 recorded depth-1 posture) and re-measure
+its closure; (b) review the engine's marriage-cascade eligibility expansion as
+an engine finding — the standing corpus's traversal grew 11,794 -> 59,434
+category searches across the release; (c) decide and schedule the
+full-inventory warm explicitly against the site-posture question; (d) hold the
+cache at the r1+r2 state and carry the certificate as open work, with
+`--on-miss empty404` replays understood to self-degrade. The scratch exports
+under `M092_rewarm_record/` (~4 GB) are regenerable from the gitignored state.
+
+The scope-sizing measurement behind alternative (a) is reproducible offline via
+`scripts/measure_blood_scope.py` (counts-only, INV-05): in-scope 467 (322 blood
++ 69 affinal + 76 in-law parents), 8.0x request reduction, warm delta 880 forms,
+ancestors 8/8 covered by in-scope searches alone.
