@@ -6409,6 +6409,75 @@ def write_scope_summary(counts: dict, path: Path) -> dict:
     )
 
 
+def record_out_of_scope_byproducts(
+    graph: PersonGraph,
+    root_id: str,
+    searched_person_ids: set[str],
+    logger: logging.Logger,
+) -> int:
+    """Stamp one explanatory note on every recorded-but-not-searched
+    out-of-scope person (SPEC section 6, SCOPE-03, INV-03).
+
+    The gate refuses a search slot, never a person: an out-of-scope person who
+    appears in a row of a fetched document already keeps a node and that row's
+    facts (the extraction path never consults the gate), and this pass adds the
+    one thing the export would otherwise leave implicit -- why nobody spent a
+    request on them. A Person is noted when all three conditions hold:
+
+    * the person is **not** in the final ``kinship.blood_scope_ids`` ring
+      (post-crawl, so the late-discovery ripple's final answer is used);
+    * the person was **not** searched in this run -- the mandatory exclusion,
+      supplied by the crawl as the run's searched-identity set. Without it a
+      person legitimately searched before a re-scope pushed their identity out
+      of the ring would carry both search-derived facts and a "not searched"
+      note, which is a lie about the run;
+    * the person carries at least one fact statement with a document URL (a
+      row fact with provenance -- the note names only the documents that
+      actually stated something about them).
+
+    The note text is ``OUT_OF_SCOPE_NOTE_PREFIX`` + "; source document(s): " +
+    the sorted, deduplicated document URLs joined with ", ".  One note per
+    person, never one per document, appended through the public
+    :meth:`PersonGraph.merge_person_attrs` notes path so note semantics stay
+    shared with every other graph note (and a re-run's identical note dedups
+    there rather than accumulating). Sorted and deduplicated so two runs over
+    the same documents produce byte-identical note text.
+
+    Structurally cannot search: the pass receives no queue, no session and no
+    config, so it cannot construct or enqueue a request. Its only outputs are
+    the notes and the returned count (the scope artefact's ``byproduct_notes``
+    key). Read-only on membership: it computes the final ring once and never
+    mutates a Person beyond appending the note.
+    """
+    scope = blood_scope_ids(graph, root_id)
+    searched = set(searched_person_ids)
+    noted = 0
+    for person in graph.people():
+        if person.id in scope or person.id in searched:
+            continue
+        document_urls = sorted({
+            statement.document_url
+            for statement in person.statements.values()
+            if statement.document_url
+        })
+        if not document_urls:
+            continue
+        note = (
+            f"{OUT_OF_SCOPE_NOTE_PREFIX}; source document(s): "
+            + ", ".join(document_urls)
+        )
+        graph.merge_person_attrs(person.id, notes=[note])
+        noted += 1
+    if noted:
+        # Counts only -- never a person, a name or a URL (INV-05).
+        logger.info(
+            "Out-of-scope byproduct notes: %d recorded person(s) kept with "
+            "their row facts and one source note; no search slot spent.",
+            noted,
+        )
+    return noted
+
+
 def run_crawl(
     config: CrawlConfig,
     logger: logging.Logger,
@@ -6518,6 +6587,12 @@ def run_crawl(
     recall_seeds, seed_stats = _recall_search_subjects(config, variant_table, logger)
 
     visited_identities: set[tuple[str, str]] = set()
+    # M093/S02/T05: the person nodes this run actually spent a search slot on.
+    # The post-crawl byproduct pass needs it (a person recorded from a fetched
+    # row but never searched is the byproduct class; a person searched before a
+    # late re-scope dropped them out of the ring must never be labelled "not
+    # searched").  It is a set membership test, not a re-derived proxy.
+    searched_person_ids: set[str] = set()
     # M085/S01: canonical identities enqueued as terminal direct search
     # subjects. A terminal subject is searched for its own facts, but the
     # hit is a leaf: process_search_hit must not derive further child
@@ -6776,6 +6851,7 @@ def run_crawl(
         visited_identities.add(identity)
 
         person = graph.get_or_create_person(given, surname, variant_table, depth)
+        searched_person_ids.add(person.id)
         # D076 seed provenance: a live review recall named this person,
         # keyed by the filed name the queue was seeded with (same raw
         # tuple). The fact_id is a content digest (INV-05-safe); the recall
@@ -7086,6 +7162,25 @@ def run_crawl(
             completed_parent_pairs,
         )
 
+    # M093/S02/T05 (SCOPE-03): post-crawl byproduct recording, after every
+    # graph-mutating pass (reconcile_family_consistency, the spouse/surname
+    # passes, the register parent-pair completion) and before the read-only
+    # census/artefacts and the exports.  A person the fetched documents named
+    # but the gate never searched keeps the node and row facts the extraction
+    # path already gave them and gains exactly one explanatory note; the pass
+    # receives no queue, so "never a search slot" is structural rather than
+    # disciplinary.  Skipped entirely under the rollback: with no eligibility
+    # scope in force an unsearched person must not be labelled as excluded, and
+    # the ungated export stays byte-identical to the pre-gate one.  The ring it
+    # reads is the final per-version memo answer, so a late-discovered blood
+    # relative who re-scoped a pending entry is judged by the ring the run
+    # finished with, not the one it started with.
+    byproduct_notes = 0
+    if config.blood_eligibility_gate:
+        byproduct_notes = record_out_of_scope_byproducts(
+            graph, root_person.id, searched_person_ids, logger,
+        )
+
     # M043/S01: read-only kinship census of the finished graph. Diagnostic
     # only -- it mutates nothing and can never fail the crawl (the helper
     # catches and logs). Counts always; the per-person detail is opt-in
@@ -7299,7 +7394,7 @@ def run_crawl(
                 "in_law_parents": ring_in_law,
                 "total": ring_total,
                 "excluded_candidates": len(queue.excluded_names),
-                "byproduct_notes": 0,
+                "byproduct_notes": byproduct_notes,
                 "fallback_searches": 0,
                 "fallback_cap": config.ambiguity_fallback_max_requests,
             },

@@ -125,6 +125,12 @@ def test_seam_call_matches_stubbed_transport_run_crawl(monkeypatch):
 
     table = load_variant_table()
     seam_graph = _seam_graph(table, config)
+    # M093/S02/T05: run_crawl's terminal byproduct recording pass is a
+    # post-crawl step, not part of the per-document engine unit. Apply it to
+    # the seam graph so the equivalence claim compares like with like: Gustav
+    # is recorded from the fetched row, unsearched and outside the ring, so he
+    # earns the same single note in both graphs.
+    crawl.record_out_of_scope_byproducts(seam_graph, "P1", {"P1"}, _TEST_LOGGER)
 
     engine_people, engine_rels = _graph_projection(engine_graph)
     seam_people, seam_rels = _graph_projection(seam_graph)
