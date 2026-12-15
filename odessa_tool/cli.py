@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import cache_cli, review_death_context, review_explorer, review_harness, search_order
 from .config import CrawlConfig
-from .crawl import run_crawl
+from .crawl import EligibilityRefusalError, run_crawl
 from .csv_export import export_csv
 from .extraction import split_full_name
 from .gedcom_export import (
@@ -807,11 +807,19 @@ def main(argv: list[str] | None = None) -> int:
     inherited_document_urls: set[str] = set()
     state = CrawlState() if args.tui else None
     if state is None:
-        graph = run_crawl(
-            config, logger,
-            document_texts=document_texts, snippet_texts=snippet_texts,
-            inherited_document_urls=inherited_document_urls,
-        )
+        try:
+            graph = run_crawl(
+                config, logger,
+                document_texts=document_texts, snippet_texts=snippet_texts,
+                inherited_document_urls=inherited_document_urls,
+            )
+        except EligibilityRefusalError as exc:
+            # M093/S02 (SCOPE-01, admission case 2): the pre-flight refusal
+            # fires before discover_form spends a request, so both call
+            # sites report it loudly and exit non-zero rather than exporting
+            # a silently incomplete run.
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     else:
         try:
             with tui_display(logger, state):
@@ -822,6 +830,9 @@ def main(argv: list[str] | None = None) -> int:
         except TuiUnavailable as exc:
             # Before any request is spent: a run started for its display
             # is not worth the site's bandwidth without one.
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        except EligibilityRefusalError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 

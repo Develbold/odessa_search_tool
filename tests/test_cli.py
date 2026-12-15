@@ -1290,3 +1290,82 @@ def test_review_only_accepts_explicit_formats_review_and_the_typed_default(
             assert not list(run_dir.glob(pattern)), (
                 f"{pattern} written despite --review-only with {extra}"
             )
+
+
+# ---------------------------------------------------------------------------
+# --no-blood-eligibility-gate / --allow-out-of-scope-subject /
+# --ambiguity-fallback-max-requests (M093/S02/T04): the gate's field
+# rollback, its override and its fallback cap must be reachable from the
+# CLI, and the pre-flight refusal must exit non-zero at both run_crawl
+# call sites -- the plain call and the TUI branch (admission case 2).
+# ---------------------------------------------------------------------------
+
+
+def test_no_blood_eligibility_gate_flag_rolls_back(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--no-blood-eligibility-gate", "--allow-out-of-scope-subject",
+        "--ambiguity-fallback-max-requests", "7",
+        "--output-dir", str(tmp_path), "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    # The rollback is a CrawlConfig field, not a parser-only flag: a flag
+    # that never reaches the config fails silently.
+    assert captured["config"].blood_eligibility_gate is False
+    assert captured["config"].allow_out_of_scope_subject is True
+    assert captured["config"].ambiguity_fallback_max_requests == 7
+
+    # The documented defaults still stand when the flags are omitted.
+    default_args = _parse()
+    assert default_args.blood_eligibility_gate is True
+    assert default_args.allow_out_of_scope_subject is False
+    assert default_args.ambiguity_fallback_max_requests == 96
+
+
+@pytest.mark.parametrize("call_site", [[], ["--tui"]])
+def test_out_of_scope_subject_error_exits_non_zero(
+    tmp_path, monkeypatch, capsys, call_site,
+):
+    """An explicit out-of-scope --search-subject is refused pre-flight: the
+    message lands on stderr and the process exits non-zero, from the plain
+    call site and the TUI branch alike. The refusal is raised before any
+    request, so the fake never writes an export either."""
+    message = (
+        "Eligibility refusal: an explicit search subject is outside the "
+        "root's blood-affinal scope ring (blood relative, affinal spouse, or "
+        "in-law parent) or is not recorded: 'Otto Brenner' (canonical "
+        "identity: 'Otto' 'Brenner'). Use --allow-out-of-scope-subject to "
+        "search this subject as a terminal direct subject, or "
+        "--no-blood-eligibility-gate to restore the pre-gate traversal."
+    )
+
+    def refusing_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        raise crawl.EligibilityRefusalError(message)
+
+    monkeypatch.setattr(cli, "run_crawl", refusing_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--output-dir", str(tmp_path), "--formats", "csv", "--yes", *call_site,
+    ])
+
+    assert exit_code != 0
+    captured = capsys.readouterr()
+    assert "error:" in captured.err
+    assert message in captured.err
+    # The refusal is pre-flight: nothing was exported for a refused run.
+    for pattern in ("*.csv", "*.ged", "*.json", "*.graphml"):
+        assert not list(tmp_path.glob(pattern)), (
+            f"{pattern} written despite the pre-flight refusal"
+        )
