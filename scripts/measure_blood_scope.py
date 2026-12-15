@@ -22,6 +22,11 @@ blood-eligibility design the way a future gate would see it:
      listed by at least one cached search response issued under an
      in-scope name form; the gated crawl re-finds an ancestor exactly when
      one of its citing documents is in-scope reachable.
+  F. the per-ancestor completeness table -- for every ancestor within the
+     generation bounds, whether the relationships CSV cites both of its
+     parents (``parent-pair-cited``) and the D-07 ambiguity axis
+     (``searched-exhaustively`` / ``still-ambiguous-after-fallback``). The
+     composite status is one of SPEC section 7.3's three vocabulary strings.
 
 Measured on the operator corpus (2026-12-14, the full budget-raised record
 round against the r1+r2-warmed cache): in-scope 467 (322 blood + 69 affinal
@@ -47,8 +52,8 @@ Usage:
 
   # Non-default artifact locations (all flags optional):
   python scripts/measure_blood_scope.py --kinship <dir-or-csv> \
-      --relationships <csv> --misses <jsonl> --search-log <txt> \
-      --cache-dir <dir>
+      --relationships <csv> --people <csv> --misses <jsonl> \
+      --search-log <txt> --cache-dir <dir>
 """
 
 from __future__ import annotations
@@ -276,6 +281,200 @@ def scan_cache(cache_dir: Path, pairs: set[tuple[str, str]],
     return report
 
 
+# SPEC section 7.3's per-ancestor completeness vocabulary. The three strings
+# are pinned by tests so a drift in the contract fails offline.
+STATUS_PARENT_PAIR_CITED = "parent-pair-cited"
+STATUS_SEARCHED_EXHAUSTIVELY = "searched-exhaustively"
+STATUS_STILL_AMBIGUOUS = "still-ambiguous-after-fallback"
+COMPLETENESS_STATUS_VOCABULARY = frozenset({
+    STATUS_PARENT_PAIR_CITED,
+    STATUS_SEARCHED_EXHAUSTIVELY,
+    STATUS_STILL_AMBIGUOUS,
+})
+
+COVERAGE_COVERED = "covered"
+COVERAGE_PARTIAL = "partial"
+COVERAGE_UNCOVERED = "uncovered"
+
+# The people CSV note the indexed split path writes (graph.py,
+# ``get_or_create_person`` with an ``identity_suffix``). It is the export's
+# marker for the fallback trigger class ``_is_split_identity``; the fused
+# spouse-cluster notes carry a different suffix (": split off because ...")
+# and are deliberately not matched here.
+_SPLIT_NOTE_MARKER = (
+    "Identity kept distinct from another same-named person "
+    "(disambiguated by birth/death data or register parent columns)"
+)
+
+
+@dataclass(frozen=True)
+class AncestorCoverageRecord:
+    """One ancestor's in-scope reachability (counts only, no names)."""
+
+    person_id: str
+    degree: int
+    kinship_type: str
+    citing_docs: int
+    in_scope_docs: int
+    status: str  # COVERAGE_COVERED / COVERAGE_PARTIAL / COVERAGE_UNCOVERED
+
+
+@dataclass(frozen=True)
+class AncestorCoverageReport:
+    """Section E's per-ancestor coverage plus the distinct at-risk count."""
+
+    records: tuple[AncestorCoverageRecord, ...]
+    at_risk_docs: int
+
+    def count(self, status: str) -> int:
+        return sum(1 for r in self.records if r.status == status)
+
+
+@dataclass(frozen=True)
+class AncestorCompletenessRecord:
+    """One ancestor's completeness (counts only, no names, URLs or text)."""
+
+    person_id: str
+    degree: int
+    kinship_type: str
+    citing_docs: int
+    parent_pair_cited: bool
+    ambiguity: str  # STATUS_SEARCHED_EXHAUSTIVELY / STATUS_STILL_AMBIGUOUS
+
+    @property
+    def status(self) -> str:
+        """SPEC section 7.3's one status per ancestor: the parent pair wins."""
+        if self.parent_pair_cited:
+            return STATUS_PARENT_PAIR_CITED
+        return self.ambiguity
+
+
+def load_parent_child_rows(path: Path, ancestors: set[str]) -> list[dict[str, str]]:
+    """The parent-child relationship rows whose child is an ancestor.
+
+    ``person_a`` is the parent and ``person_b`` the child (the direction the
+    graph's ``_GENERATION_DELTA`` and ``add_relationship`` use). Rows without
+    a document URL cannot cite a parent pair and are dropped here; only
+    ancestor children are retained so the 125k-row relationships CSV is never
+    held in memory.
+    """
+    rows: list[dict[str, str]] = []
+    with open(path, encoding="utf-8", errors="replace", newline="") as fh:
+        for row in csv.DictReader(fh):
+            if row.get("relation_type") != "parent-child":
+                continue
+            if row.get("person_b_id") not in ancestors:
+                continue
+            if not row.get("document_url"):
+                continue
+            rows.append(row)
+    return rows
+
+
+def load_split_flags(path: Path) -> set[str]:
+    """Person ids in the fallback's trigger class, read from the people CSV.
+
+    A flagged ancestor is ``_is_split_identity`` or has a non-empty
+    ``identity_variants`` set (SPEC section 7.1). The export records the
+    first as the indexed split note; the second means another split-off
+    identity exists under the same canonical (given, surname), so every
+    member of a name group containing a marked identity is flagged. Grouping
+    is exact (no distance or phonetic key), matching INV-02; empty name parts
+    are non-matchable and never group.
+    """
+    marked: set[str] = set()
+    groups: dict[tuple[str, str], set[str]] = defaultdict(set)
+    with open(path, encoding="utf-8", errors="replace", newline="") as fh:
+        for row in csv.DictReader(fh):
+            pid = row.get("id")
+            if not pid:
+                continue
+            given = row.get("given_name") or ""
+            surname = row.get("surname") or ""
+            if given and surname:
+                groups[(given, surname)].add(pid)
+            if _SPLIT_NOTE_MARKER in (row.get("notes") or ""):
+                marked.add(pid)
+    flags = set(marked)
+    for members in groups.values():
+        if members & marked:
+            flags |= members
+    return flags
+
+
+def ancestor_coverage(kin: KinshipData, ancestors: set[str],
+                      citing: dict[str, set[str]], cache: "CacheReport") -> AncestorCoverageReport:
+    """Per-ancestor in-scope reachability, plus the distinct at-risk docs.
+
+    An ancestor is ``covered`` when every citing document is listed by at
+    least one cached search issued under an in-scope name form, ``partial``
+    when only some are, and ``uncovered`` otherwise (including no citing
+    document at all). ``at_risk_docs`` counts the distinct citing documents
+    no in-scope search lists -- the documents a gated crawl could miss.
+    """
+    records: list[AncestorCoverageRecord] = []
+    for pid in sorted(ancestors):
+        docs = citing.get(pid, set())
+        in_scope = sum(1 for url in docs if cache.doc_inscope.get(url))
+        if docs and in_scope == len(docs):
+            status = COVERAGE_COVERED
+        elif in_scope:
+            status = COVERAGE_PARTIAL
+        else:
+            status = COVERAGE_UNCOVERED
+        records.append(AncestorCoverageRecord(
+            person_id=pid,
+            degree=kin.degree.get(pid, -1),
+            kinship_type=kin.ktype.get(pid, ""),
+            citing_docs=len(docs),
+            in_scope_docs=in_scope,
+            status=status,
+        ))
+    at_risk = len({url for docs in citing.values() for url in docs
+                   if not cache.doc_inscope.get(url)})
+    return AncestorCoverageReport(records=tuple(records), at_risk_docs=at_risk)
+
+
+def ancestor_completeness(kin: KinshipData, ancestors: set[str],
+                          citing: dict[str, set[str]],
+                          parent_child_rows,
+                          split_flags: set[str]) -> tuple[AncestorCompletenessRecord, ...]:
+    """SPEC section 7.3's per-ancestor completeness, within the bounds.
+
+    ``parent_pair_cited`` is true when the relationships CSV cites both of
+    the ancestor's parents (parent-child rows where the ancestor is the
+    child, each parent row carrying a document URL). The ambiguity axis maps
+    D-07: flagged ancestors are conservatively reported
+    ``still-ambiguous-after-fallback`` -- the export records the trigger
+    class but not the per-ancestor cap outcome -- and every other ancestor
+    ``searched-exhaustively``. The composite ``status`` property yields one
+    of the three vocabulary strings, parent pair first.
+    """
+    parents_by_child: dict[str, set[str]] = defaultdict(set)
+    for row in parent_child_rows:
+        if row.get("relation_type", "parent-child") != "parent-child":
+            continue
+        child = row.get("person_b_id")
+        parent = row.get("person_a_id")
+        if child in ancestors and parent and row.get("document_url"):
+            parents_by_child[child].add(parent)
+
+    records = [
+        AncestorCompletenessRecord(
+            person_id=pid,
+            degree=kin.degree.get(pid, -1),
+            kinship_type=kin.ktype.get(pid, ""),
+            citing_docs=len(citing.get(pid, ())),
+            parent_pair_cited=len(parents_by_child.get(pid, ())) >= 2,
+            ambiguity=(STATUS_STILL_AMBIGUOUS if pid in split_flags
+                       else STATUS_SEARCHED_EXHAUSTIVELY),
+        )
+        for pid in sorted(ancestors, key=lambda p: (
+            kin.degree.get(p, -1), kin.ktype.get(p, ""), p))
+    ]
+    return tuple(records)
+
+
 def _resolve_artifact(arg: str | None, directory: Path, pattern: str,
                       label: str) -> Path:
     """Resolve an artifact path: an explicit path, or the newest glob match."""
@@ -304,6 +503,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="explicit kinship CSV path (overrides --fullmap-dir glob)")
     parser.add_argument("--relationships", default=None,
                         help="explicit relationships CSV path")
+    parser.add_argument("--people", default=None,
+                        help="explicit people CSV path (supplies the identity-split "
+                             "flags for the completeness report)")
     parser.add_argument("--misses", default=None,
                         help="explicit recorded-misses JSONL path")
     parser.add_argument("--search-log", default=None,
@@ -320,6 +522,7 @@ def main(argv: list[str] | None = None) -> int:
                                  "relationships CSV")
     misses_path = _resolve_artifact(args.misses, fullmap, "misses.jsonl", "misses JSONL")
     log_path = _resolve_artifact(args.search_log, fullmap, "search_log_*.txt", "search log")
+    people_path = _resolve_artifact(args.people, fullmap, "*_people.csv", "people CSV")
 
     kin = load_kinship(kinship_path)
     ancestors = ancestor_ids(kin)
@@ -376,35 +579,39 @@ def main(argv: list[str] | None = None) -> int:
     print(f"ancestors in line: {len(ancestors)}  by type: "
           f"{dict(Counter(kin.ktype[p] for p in ancestors))}")
     print(f"distinct citing docs across ancestors: {len(target_docs)}")
-    covered = partial = uncovered = 0
-    risk_docs = 0
-    for pid in ancestors:
-        docs = citing.get(pid, set())
-        ins = sum(1 for d in docs if cache.doc_inscope.get(d))
-        if not docs:
-            continue
-        if ins == len(docs):
-            covered += 1
-        elif ins:
-            partial += 1
-        else:
-            uncovered += 1
-    for url in target_docs:
-        if not cache.doc_inscope.get(url):
-            risk_docs += 1
+    coverage = ancestor_coverage(kin, ancestors, citing, cache)
+    covered = sum(1 for r in coverage.records
+                  if r.citing_docs and r.status == COVERAGE_COVERED)
+    partial = coverage.count(COVERAGE_PARTIAL)
+    uncovered = sum(1 for r in coverage.records
+                    if r.citing_docs and r.status == COVERAGE_UNCOVERED)
     print(f"ancestors fully in-scope-covered: {covered}")
     print(f"ancestors partially covered: {partial}")
     print(f"ancestors with no in-scope coverage: {uncovered}")
-    print(f"distinct at-risk citing docs (no in-scope search lists them): {risk_docs}")
+    print(f"distinct at-risk citing docs (no in-scope search lists them): "
+          f"{coverage.at_risk_docs}")
     print("covered ancestors by degree (total / fully-covered):")
     per_deg: dict[int, list[int]] = defaultdict(lambda: [0, 0])
-    for pid in ancestors:
-        d = kin.degree[pid]
-        per_deg[d][0] += 1
-        docs = citing.get(pid, set())
-        per_deg[d][1] += 1 if docs and all(cache.doc_inscope.get(x) for x in docs) else 0
+    for record in coverage.records:
+        per_deg[record.degree][0] += 1
+        per_deg[record.degree][1] += 1 if record.status == COVERAGE_COVERED else 0
     for d in sorted(per_deg):
         print(f"  degree {d}: {per_deg[d][0]} / {per_deg[d][1]}")
+    print()
+    print("== F. ancestor completeness within the generation bounds ==")
+    completeness = ancestor_completeness(
+        kin, ancestors, citing, load_parent_child_rows(rel_path, ancestors),
+        load_split_flags(people_path))
+    print(f"ancestors in bounds: {len(completeness)}")
+    print("degree / kinship type / parent pair cited / ambiguity:")
+    for record in completeness:
+        print(f"  degree {record.degree} {record.kinship_type}: "
+              f"parent-pair-cited={'yes' if record.parent_pair_cited else 'no'} "
+              f"ambiguity={record.ambiguity}")
+    status_counts = Counter(r.status for r in completeness)
+    print("status totals: " + "  ".join(
+        f"{status}={status_counts.get(status, 0)}"
+        for status in sorted(COMPLETENESS_STATUS_VOCABULARY)))
     print()
     print("== cache keying / coverage cross-checks ==")
     print(f"cache scanned: {cache.post_entries} POST entries, "
