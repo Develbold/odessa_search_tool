@@ -472,3 +472,182 @@ def test_no_crawl_import():
     with open(source_file) as f:
         source = f.read()
     assert "import crawl" not in source, "search_order.py must not import crawl (circular)"
+
+
+# ---------------------------------------------------------------------------
+# Blood-scope eligibility gate (M093/S02, SPEC 13.1)
+#
+# The predicate is injected exactly like resolve; these unit tests use plain
+# closures over the live blood scope ring, so a graph mutation re-scopes the
+# queue the same way crawl.py's gate does.  All names are synthetic.
+# ---------------------------------------------------------------------------
+
+def _scope_eligible(graph, root):
+    """A gate closure backed by the live kinship ring (a plain lambda)."""
+    from odessa_tool.kinship import blood_scope_ids
+
+    return lambda given, surname, person_id: (
+        person_id is not None
+        and person_id in blood_scope_ids(graph, root.id)
+    )
+
+
+def _add_blood_child(graph, father, given, surname, table, depth=1):
+    """Create a person and link father -> person, making it blood to the root."""
+    person = graph.get_or_create_person(given, surname, table, depth)
+    graph.add_relationship(_rel("parent-child", father.id, person.id))
+    return person
+
+
+def test_gate_admits_only_in_scope_entries():
+    graph, table, root, father, grandfather, uncle = _build_graph()
+    resolve = _make_resolver(graph, table)
+    q = SearchQueue(
+        graph, strategy="direct-first", resolve=resolve,
+        eligible=_scope_eligible(graph, root),
+    )
+
+    out_of_scope = ("Ida", "Winteraue", 1)  # not recorded in the graph
+    in_scope = ("Jakob", "Steinmark", 1)    # root's father, blood
+    q.append(out_of_scope)
+    q.append(in_scope)
+
+    assert q.popleft() == in_scope, "the in-scope entry must be served"
+    assert not q, "only the refused entry remains, so the gate is closed"
+    assert len(q) == 1, "refused entry is retained, not deleted"
+    with pytest.raises(IndexError):
+        q.popleft()
+    assert q.excluded_names == {("Ida", "Winteraue")}
+
+
+def test_gate_retains_an_ineligible_entry_for_a_later_version():
+    graph, table, root, father, grandfather, uncle = _build_graph()
+    resolve = _make_resolver(graph, table)
+    q = SearchQueue(
+        graph, strategy="direct-first", resolve=resolve,
+        eligible=_scope_eligible(graph, root),
+    )
+    entry = ("Ida", "Winteraue", 1)
+    q.append(entry)
+
+    assert len(q) == 1
+    assert not q
+    with pytest.raises(IndexError):
+        q.popleft()
+    assert len(q) == 1, "refusal must not delete the entry"
+
+    # A later discovery creates the person and records a blood edge: the
+    # graph counters move, the queue's resolve memo clears, and the retained
+    # entry is re-scoped into the ring.
+    _add_blood_child(graph, father, "Ida", "Winteraue", table)
+
+    assert q
+    assert q.popleft() == entry
+    assert len(q) == 0
+    assert q.excluded_names == set(), "a name admitted later is not excluded"
+
+
+@pytest.mark.parametrize("strategy", ["ancestors-first", "direct-first", "bfs"])
+def test_gate_applies_under_all_three_strategies(strategy):
+    graph, table, root, father, grandfather, uncle = _build_graph()
+    resolve = _make_resolver(graph, table)
+    q = SearchQueue(
+        graph, strategy=strategy, resolve=resolve,
+        eligible=_scope_eligible(graph, root),
+    )
+
+    out_of_scope = ("Ida", "Winteraue", 1)
+    in_scope = ("Jakob", "Steinmark", 1)
+    q.append(out_of_scope)
+    q.append(in_scope)
+
+    assert q.popleft() == in_scope
+    assert not q, f"gate must refuse the out-of-scope person under {strategy}"
+    with pytest.raises(IndexError):
+        q.popleft()
+    assert len(q) == 1, f"refused entry must be retained under {strategy}"
+    assert q.excluded_names == {("Ida", "Winteraue")}
+
+
+def test_gate_off_leaves_the_pop_sequence_byte_identical():
+    graph, table, root, father, grandfather, uncle = _build_graph()
+    resolve = _make_resolver(graph, table)
+    entries = [
+        ("Wolthorst", "Steinmark", 2),  # collateral tier
+        ("Jakob", "Steinmark", 1),      # ancestor
+        ("Michael", "Steinmark", 2),    # ancestor, older
+    ]
+
+    def _pop_sequence(queue):
+        for entry in entries:
+            queue.append(entry)
+        popped = []
+        while queue:
+            popped.append(queue.popleft())
+        return popped
+
+    explicit_off = _pop_sequence(SearchQueue(
+        graph, strategy="ancestors-first", resolve=resolve, eligible=None,
+    ))
+    default_off = _pop_sequence(SearchQueue(
+        graph, strategy="ancestors-first", resolve=resolve,
+    ))
+
+    golden = [
+        ("Michael", "Steinmark", 2),    # oldest ancestor first
+        ("Jakob", "Steinmark", 1),
+        ("Wolthorst", "Steinmark", 2),  # then collateral
+    ]
+    assert explicit_off == golden
+    assert default_off == explicit_off, "eligible=None must be the pre-gate path"
+
+
+def test_tier_order_stays_the_five_labels():
+    assert TIER_ORDER == (
+        "self", "ancestor", "descendant", "collateral", "unconnected",
+    )
+    assert len(TIER_ORDER) == 5, "eligibility is orthogonal to tier"
+
+
+def test_excluded_names_accumulates_distinct_names():
+    graph, table, root, father, grandfather, uncle = _build_graph()
+    resolve = _make_resolver(graph, table)
+    q = SearchQueue(
+        graph, strategy="direct-first", resolve=resolve,
+        eligible=_scope_eligible(graph, root),
+    )
+    q.append(("Ida", "Winteraue", 1))
+    q.append(("Ida", "Winteraue", 2))  # same refused name, second entry
+    q.append(("Jakob", "Steinmark", 1))
+
+    assert q.popleft() == ("Jakob", "Steinmark", 1)
+    assert q.excluded_names == set(), "an admitted entry's name is never recorded"
+
+    with pytest.raises(IndexError):
+        q.popleft()
+    assert q.excluded_names == {("Ida", "Winteraue")}, "recorded once, not twice"
+    assert len(q) == 2, "both refused entries survive"
+
+
+def test_popleft_raises_index_error_when_only_ineligible_remains():
+    graph, table, root, father, grandfather, uncle = _build_graph()
+    resolve = _make_resolver(graph, table)
+    q = SearchQueue(
+        graph, strategy="direct-first", resolve=resolve,
+        eligible=_scope_eligible(graph, root),
+    )
+    entry = ("Ida", "Winteraue", 1)
+    q.append(entry)
+
+    assert not q
+    with pytest.raises(IndexError):
+        q.popleft()
+    assert len(q) == 1
+
+    _add_blood_child(graph, father, "Ida", "Winteraue", table)
+
+    assert q
+    assert q.popleft() == entry
+    assert not q
+    with pytest.raises(IndexError):
+        q.popleft()

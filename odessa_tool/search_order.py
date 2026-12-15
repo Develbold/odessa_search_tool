@@ -39,6 +39,15 @@ class SearchQueue:
     time to classify each pending entry.  If None or if the callable returns
     None, the entry classifies as "unconnected" (served last, never dropped).
 
+    eligible: callable (given, surname, person_id | None) -> bool, the
+    blood-scope admission predicate (M093).  It is consulted at the single
+    pop site and is orthogonal to tier: an ineligible entry is refused (its
+    name recorded in ``excluded_names``) but never deleted, so a
+    late-discovered blood relative can re-scope it when the graph version
+    changes.  ``None`` means gate off and leaves the pop sequence
+    byte-identical to the pre-gate queue.  The predicate is injected by
+    crawl.py exactly like ``resolve``; search_order.py never imports crawl.
+
     D085 resolve memo: resolve results are memoized per graph identity
     version.  person_identity_key is a pure function of the raw name, so a
     (given, surname) pair's resolution can only change when a new Person is
@@ -60,12 +69,19 @@ class SearchQueue:
         graph: "PersonGraph",
         strategy: str = "ancestors-first",
         resolve: Callable[[str, str], str | None] | None = None,
+        eligible: Callable[[str, str, str | None], bool] | None = None,
     ) -> None:
         if strategy not in STRATEGIES:
             raise ValueError(f"strategy must be one of {STRATEGIES!r}, got {strategy!r}")
         self._graph = graph
         self._strategy = strategy
         self._resolve = resolve
+        self._eligible = eligible
+        # Names refused by the gate, recorded once each.  Retention is the
+        # point: the entry itself stays queued (D-03), only its slot is
+        # refused, and a name admitted later is removed again so the final
+        # set counts only names still excluded at the end of the crawl.
+        self.excluded_names: set[tuple[str, str]] = set()
         # D085 per-version resolve memo: an instance dict whose lifetime is
         # the queue's (same pattern as crawl.py's document_texts and
         # http_client.py's _read_memo -- deliberately not an lru_cache, so
@@ -98,19 +114,48 @@ class SearchQueue:
     def popleft(self) -> tuple[str, str, int]:
         if not self._arrival:
             raise IndexError("pop from an empty SearchQueue")
-        if self._strategy == "bfs":
-            return self._arrival.popleft()
-        # direct-first / ancestors-first: classify everything currently queued
-        # and return the first entry from the most-direct non-empty tier.
-        chosen = self._service_order()[0]
-        self._arrival.remove(chosen)
-        return chosen
+        if self._eligible is None:
+            if self._strategy == "bfs":
+                return self._arrival.popleft()
+            # direct-first / ancestors-first: classify everything currently
+            # queued and return the first entry from the most-direct
+            # non-empty tier.
+            chosen = self._service_order()[0]
+            self._arrival.remove(chosen)
+            return chosen
+        # Gated: walk service order (arrival order under bfs) and serve the
+        # first admitted entry.  Refused entries stay in _arrival untouched;
+        # only their names are recorded.  Removing the admitted entry from
+        # the middle is required under bfs so an ineligible head is skipped
+        # without being dropped.
+        service_order = (
+            self._arrival
+            if self._strategy == "bfs"
+            else self._service_order()
+        )
+        for entry in service_order:
+            given, surname, _ = entry
+            person_id = self._resolve_person_id(entry)
+            if self._eligible(given, surname, person_id):
+                self.excluded_names.discard((given, surname))
+                self._arrival.remove(entry)
+                return entry
+            self.excluded_names.add((given, surname))
+        raise IndexError("no eligible entry in SearchQueue")
 
     def __len__(self) -> int:
         return len(self._arrival)
 
     def __bool__(self) -> bool:
-        return bool(self._arrival)
+        if self._eligible is None:
+            return bool(self._arrival)
+        # Consult the predicate without recording anything: __bool__ is a
+        # pure readiness check, so it must not mutate excluded_names.
+        for entry in self._arrival:
+            given, surname, _ = entry
+            if self._eligible(given, surname, self._resolve_person_id(entry)):
+                return True
+        return False
 
     def __iter__(self):
         """Yield entries in service order (the order popleft would return them)."""
