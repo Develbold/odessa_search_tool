@@ -26,6 +26,8 @@ from .graph import (
 from .http_client import PoliteSession, RequestBudgetExceeded
 from .kinship import (
     Kinship,
+    blood_scope_counts,
+    blood_scope_ids,
     kinship_dot_member_ids,
     kinship_of,
     write_kinship_csv,
@@ -6159,6 +6161,27 @@ FETCH_OUTCOMES_SUFFIX = "_fetch_outcomes.json"
 # export stem plus this suffix, written next to the tier histogram, the
 # search outcomes and the fetch outcomes in --output-dir.
 RUN_SUMMARY_SUFFIX = "_run_summary.json"
+# M093/S02: the counts-only scope record every run writes beside its other
+# terminal artefacts (gated and ungated).  Nine fixed-order keys, one enum and
+# integers only -- never a person, URL or document text (INV-05).
+SCOPE_SUMMARY_SUFFIX = "_scope_summary.json"
+# M093/S02 (SCOPE-03): the source-note prefix the byproduct recording pass
+# stamps on a recorded-but-not-searched out-of-scope person.  Kept here so the
+# note text and the code that writes it cannot drift.
+OUT_OF_SCOPE_NOTE_PREFIX = "Not searched (out of eligibility scope)"
+
+
+class EligibilityRefusalError(Exception):
+    """An explicit search subject lies outside the eligibility ring.
+
+    Raised by :func:`run_crawl` pre-flight -- after the root and recorded
+    people exist and before any request is spent -- when a ``--search-subject``
+    identity resolves to a person outside ``kinship.blood_scope_ids`` (or to
+    no recorded person at all) and the run did not set
+    ``allow_out_of_scope_subject``.  ``cli.py`` catches it around both
+    ``run_crawl`` call sites and exits non-zero, so the refusal is loud and
+    never a silent skip or a search (SPEC section 3, admission case 2).
+    """
 
 
 def _tier_counts(tiers: Iterable[str]) -> dict[str, int]:
@@ -6341,6 +6364,51 @@ def write_run_summary(summary: dict, path: Path) -> dict:
     )
 
 
+def write_scope_summary(counts: dict, path: Path) -> dict:
+    """Persist this run's blood-scope gate counts as JSON at ``path``.
+
+    The scope artefact is a second counts-only document, deliberately kept
+    out of :func:`write_run_summary` (whose six-key payload is pinned by
+    ``tests/test_run_summary.py`` and must not grow).  Exactly nine keys in
+    this fixed order::
+
+        {"gate_scope", "blood", "affinal", "in_law_parents", "total",
+         "excluded_candidates", "byproduct_notes", "fallback_searches",
+         "fallback_cap"}
+
+    ``gate_scope`` is the only string (``gated`` / ``gated-override`` /
+    ``full``); every other value is an integer.  The four ring counts come
+    from the same memoized ``kinship.blood_scope_counts`` call the gate's
+    ``blood_scope_ids`` reads, so the artefact and the gate cannot disagree.
+    ``excluded_candidates`` is the queue's refused-name accumulator size,
+    never subtracted from ``total``; ``byproduct_notes`` and
+    ``fallback_searches`` are the passes' own returned counts, and
+    ``fallback_cap`` is ``config.ambiguity_fallback_max_requests``.
+
+    Counts plus one enum only -- never a person, place, URL, query body or
+    document text (INV-05).  Written for both gated and ungated runs, because
+    the artefact describes the run rather than the policy.  Same terminal
+    writer contract as :func:`write_run_summary`: fixed key order,
+    deterministic bytes on an unchanged run, parent directory created when
+    absent, and the payload returned so the caller can log the counts without
+    re-reading.
+    """
+    return _write_counts_json(
+        {
+            "gate_scope": counts["gate_scope"],
+            "blood": counts["blood"],
+            "affinal": counts["affinal"],
+            "in_law_parents": counts["in_law_parents"],
+            "total": counts["total"],
+            "excluded_candidates": counts["excluded_candidates"],
+            "byproduct_notes": counts["byproduct_notes"],
+            "fallback_searches": counts["fallback_searches"],
+            "fallback_cap": counts["fallback_cap"],
+        },
+        path,
+    )
+
+
 def run_crawl(
     config: CrawlConfig,
     logger: logging.Logger,
@@ -6501,15 +6569,76 @@ def run_crawl(
             seed_stats.fact_kind_count, seed_stats.partial_count,
         )
 
-    form_config = discover_form(session, logger)
-
     def _resolve_person_id(given: str, surname: str) -> str | None:
         key = person_identity_key(given, surname, variant_table)
         if not key.is_matchable:
             return None
         return graph._identity_index.get((key.given, key.surname, None))
 
-    queue: SearchQueue = SearchQueue(graph, config.search_strategy, resolve=_resolve_person_id)
+    # M093/S02 (SCOPE-01, admission case 2): explicit --search-subject
+    # identities are checked pre-flight -- after the root and every recorded
+    # person exist and before discover_form issues the first request.  An
+    # explicit subject whose person is out of the root-relative scope ring (or
+    # not recorded at all) is a run-stopping refusal: loud, not a silent skip
+    # and not a search.  ``allow_out_of_scope_subject`` is the documented route
+    # for deliberate out-of-scope targeting; it admits exactly those explicit
+    # subjects as terminal direct searches and turns the gate state into
+    # ``gated-override``.  Recall seeds are admission case 3 (refused and
+    # retained by the queue), never pre-flight-refused.
+    override_identities: set[tuple[str, str]] = set()
+    if not config.blood_eligibility_gate:
+        gate_scope = "full"
+    else:
+        gate_scope = "gated"
+        pre_flight_scope = blood_scope_ids(graph, root_person.id)
+        for subject_given, subject_surname in config.search_subjects:
+            subject_key = person_identity_key(subject_given, subject_surname, variant_table)
+            subject_identity = (subject_key.given, subject_key.surname)
+            subject_id = _resolve_person_id(subject_given, subject_surname)
+            if subject_id is not None and subject_id in pre_flight_scope:
+                continue
+            if not config.allow_out_of_scope_subject:
+                raise EligibilityRefusalError(
+                    "Eligibility refusal: an explicit search subject is outside "
+                    "the root's blood-affinal scope ring (blood relative, "
+                    "affinal spouse, or in-law parent) or is not recorded: "
+                    f"'{subject_given} {subject_surname}' "
+                    f"(canonical identity: {subject_identity[0]!r} {subject_identity[1]!r}). "
+                    "Use --allow-out-of-scope-subject to search this subject as "
+                    "a terminal direct subject, or --no-blood-eligibility-gate "
+                    "to restore the pre-gate traversal."
+                )
+            override_identities.add(subject_identity)
+            gate_scope = "gated-override"
+
+    form_config = discover_form(session, logger)
+
+    if config.blood_eligibility_gate:
+        # A pure, constant-time predicate: the ring is the memoized
+        # per-graph-version ``blood_scope_ids`` answer, so the late-discovered
+        # ripple of SPEC section 4 re-scopes a retained entry on the next pop
+        # with no queue surgery.  ``override_identities`` is the only addition
+        # -- the explicit subjects ``allow_out_of_scope_subject`` admitted.
+        overrides = frozenset(override_identities)
+
+        def _eligible(given: str, surname: str, person_id: str | None) -> bool:
+            key = person_identity_key(given, surname, variant_table)
+            if (key.given, key.surname) in overrides:
+                return True
+            if person_id is None:
+                return False
+            return person_id in blood_scope_ids(graph, root_person.id)
+
+        queue: SearchQueue = SearchQueue(
+            graph, config.search_strategy,
+            resolve=_resolve_person_id, eligible=_eligible,
+        )
+    else:
+        # Gate off: no predicate at all, so the queue is the pre-gate queue
+        # byte-for-byte (pop order, length and bool semantics unchanged).
+        queue: SearchQueue = SearchQueue(
+            graph, config.search_strategy, resolve=_resolve_person_id,
+        )
     queue.append((config.given_name, config.surname, 0))
     root_key = person_identity_key(config.given_name, config.surname, variant_table)
     root_identity = (root_key.given, root_key.surname)
@@ -7141,6 +7270,56 @@ def run_crawl(
     except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
         logger.warning(
             "Run summary failed (%s: %s); continuing without it.",
+            type(exc).__name__, exc,
+        )
+
+    # M093/S02: persist the counts-only blood-scope gate record beside the
+    # other terminal artefacts -- for gated AND ungated runs, because it
+    # describes the run rather than the policy.  The four ring counts come from
+    # the same memoized ``blood_scope_counts`` answer the gate's
+    # ``blood_scope_ids`` reads, so the artefact and the gate cannot disagree;
+    # ``excluded_candidates`` is the queue's refused-name accumulator at loop
+    # exit and is never subtracted from ``total`` (a refused name can still be
+    # admitted by the section-4 ripple).  ``byproduct_notes`` and
+    # ``fallback_searches`` are the later passes' own returned counts -- 0 here
+    # until T05/T06 wire them.  Counts plus one enum only (INV-05).  Same
+    # failure contract as the run summary: one WARNING, never a failed crawl.
+    try:
+        scope_path = (
+            config.output_dir / f"{config.export_base_name}{SCOPE_SUMMARY_SUFFIX}"
+        )
+        ring_blood, ring_affinal, ring_in_law, ring_total = blood_scope_counts(
+            graph, root_person.id,
+        )
+        scope_summary = write_scope_summary(
+            {
+                "gate_scope": gate_scope,
+                "blood": ring_blood,
+                "affinal": ring_affinal,
+                "in_law_parents": ring_in_law,
+                "total": ring_total,
+                "excluded_candidates": len(queue.excluded_names),
+                "byproduct_notes": 0,
+                "fallback_searches": 0,
+                "fallback_cap": config.ambiguity_fallback_max_requests,
+            },
+            scope_path,
+        )
+        logger.info(
+            "Wrote scope summary: %s (gate_scope %s, %d blood + %d affinal + "
+            "%d in-law = %d in scope, %d excluded candidate name(s), fallback cap %d)",
+            scope_path,
+            scope_summary["gate_scope"],
+            scope_summary["blood"],
+            scope_summary["affinal"],
+            scope_summary["in_law_parents"],
+            scope_summary["total"],
+            scope_summary["excluded_candidates"],
+            scope_summary["fallback_cap"],
+        )
+    except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+        logger.warning(
+            "Scope summary failed (%s: %s); continuing without it.",
             type(exc).__name__, exc,
         )
 

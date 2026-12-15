@@ -35,6 +35,11 @@ def _config(tmp_path, given: str = _ROOT[0], surname: str = _ROOT[1]) -> CrawlCo
         contact="test@example.invalid",
         output_dir=tmp_path,
         fetch_full_documents=False,
+        # Orthogonal eligibility axis: this battery pins presence-avoidant
+        # recall seeding, and an absent-person recall is usually not yet
+        # recorded (the gate's admission case 3 retains it). Run the
+        # documented pre-gate rollback.
+        blood_eligibility_gate=False,
     )
 
 

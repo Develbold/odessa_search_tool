@@ -125,6 +125,11 @@ def _run_crawl(
         max_requests=40,
         search_strategy=strategy,
         contact="test@example.invalid",
+        # Orthogonal eligibility axis: the pop-time bare-entry mirror is a
+        # defence against a rogue enqueue site, so it must be tested with the
+        # pre-gate queue (under the gate the same entry is refused by the
+        # predicate before the mirror runs).
+        blood_eligibility_gate=False,
     )
     return crawl.run_crawl(config, _LOG), searched
 

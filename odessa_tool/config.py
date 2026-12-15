@@ -118,6 +118,28 @@ class CrawlConfig:
     # Empty by default: no subjects means byte-identical behaviour.
     search_subjects: tuple[tuple[str, str], ...] = ()
 
+    # M093/S02 (SCOPE-01/02/03/04): blood-affinal traversal eligibility.
+    # The gate admits a queue entry only when the person its name resolves to
+    # is in the root-relative ring (blood + affinal + in-law parents); an
+    # entry outside it is refused and retained, never searched and never
+    # deleted. Default-ON, so it needs a field rollback like ``--strategy
+    # bfs``: ``False`` restores the pre-gate semantics byte-for-byte for every
+    # search, export and graph shape (only the counts-only scope artefact is
+    # still written). Threaded from ``--no-blood-eligibility-gate``.
+    blood_eligibility_gate: bool = True
+    # An explicit ``--search-subject`` whose person is out of scope (or not
+    # recorded) is a run-stopping refusal by default -- loud, before any
+    # request. This override admits that one subject as a terminal direct
+    # search instead, and records the gate state as ``gated-override``. It
+    # never admits a relative the subject's documents name: those are recorded
+    # and never enqueued. Threaded from ``--allow-out-of-scope-subject``.
+    allow_out_of_scope_subject: bool = False
+    # The ambiguity fallback's hard request bound (M093/S02/T06): the number
+    # of requests the bounded one-hop affinal sweep may spend for a flagged
+    # ancestor. 0 disables it; it never relaxes the soft main budget (INV-04).
+    # Threaded from ``--ambiguity-fallback-max-requests``.
+    ambiguity_fallback_max_requests: int = 96
+
     # M085/S01 (FR-02): derive a surname-less family-sheet child's own
     # (given, family surname) name pair and enqueue it as a terminal direct
     # search subject. A bare child row names no surname, so the family sheet

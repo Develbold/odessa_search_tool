@@ -129,6 +129,10 @@ def _run(monkeypatch, tmp_path, *, search_subjects=(), max_depth=1):
         contact="test@example.invalid",
         output_dir=tmp_path,
         search_subjects=tuple(search_subjects),
+        # Orthogonal eligibility axis: this battery pins the explicit-subject
+        # mechanism, whose whole point is reaching a person the ordinary
+        # traversal does not; run the documented pre-gate rollback.
+        blood_eligibility_gate=False,
     )
     graph = crawl.run_crawl(config, logging.getLogger("test_search_subjects"))
     return searches, graph

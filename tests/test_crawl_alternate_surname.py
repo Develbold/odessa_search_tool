@@ -92,6 +92,10 @@ def _run(
         contact="test@example.invalid",
         output_dir=tmp_path,
         alternate_surname_search=alternate_surname_search,
+        # Orthogonal eligibility axis: these tests pin the M088/S01 alternate
+        # surname seam, not the M093 blood-affinal gate, so they run the
+        # documented field rollback (pre-gate eligibility exactly).
+        blood_eligibility_gate=False,
     )
     graph = crawl.run_crawl(config, _LOG)
     return searches, graph

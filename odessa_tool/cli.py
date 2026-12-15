@@ -313,6 +313,28 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "graph; unlike a recall seed this list is never suppressed for being already known",
     )
     parser.add_argument(
+        "--no-blood-eligibility-gate", action="store_false",
+        dest="blood_eligibility_gate", default=True,
+        help="Search every discovered relative again (default: only the root's blood "
+             "relatives, their spouses and those spouses' parents). This is the field "
+             "rollback for the blood-affinal traversal gate: it restores the pre-gate "
+             "eligibility exactly, so an entry outside the ring is searched instead of "
+             "refused and retained. The counts-only scope artefact is still written",
+    )
+    parser.add_argument(
+        "--allow-out-of-scope-subject", action="store_true",
+        dest="allow_out_of_scope_subject", default=False,
+        help="Admit an explicit --search-subject whose person is outside the blood-affinal "
+             "ring as a terminal direct search instead of refusing the run pre-flight. "
+             "The subject's own facts are searched; relatives its documents name are "
+             "recorded but never enqueued, and the scope artefact records 'gated-override'",
+    )
+    parser.add_argument(
+        "--ambiguity-fallback-max-requests", type=int, default=96,
+        help="Request cap for the bounded one-hop affinal ambiguity fallback "
+             "(default 96; 0 disables it)",
+    )
+    parser.add_argument(
         "--no-derive-child-search-subjects", action="store_false",
         dest="derive_child_search_subjects", default=True,
         help="Do not derive a surname-less family-sheet child's own name pair and "
@@ -749,6 +771,9 @@ def main(argv: list[str] | None = None) -> int:
         request_delay_seconds=args.delay,
         max_docs_per_person=args.max_docs_per_person,
         search_subjects=tuple(args.search_subject or ()),
+        blood_eligibility_gate=args.blood_eligibility_gate,
+        allow_out_of_scope_subject=args.allow_out_of_scope_subject,
+        ambiguity_fallback_max_requests=args.ambiguity_fallback_max_requests,
         derive_child_search_subjects=args.derive_child_search_subjects,
         alternate_surname_search=args.alternate_surname_search,
         categories=args.categories,

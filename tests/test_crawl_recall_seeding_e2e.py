@@ -82,6 +82,11 @@ def _config(tmp_path) -> CrawlConfig:
         contact="test@example.invalid",
         output_dir=tmp_path,
         fetch_full_documents=True,
+        # Orthogonal eligibility axis: this battery pins recall-seed
+        # consumption and the review export, and a review recall is often
+        # not yet recorded (the gate's admission case 3 refuses and retains
+        # exactly those). Run the documented field rollback.
+        blood_eligibility_gate=False,
     )
 
 
@@ -131,6 +136,9 @@ def _cli_run(monkeypatch, tmp_path, calls, seed_responds) -> int:
         "--given", _ROOT[0], "--surname", _ROOT[1],
         "--contact", "test@example.invalid",
         "--output-dir", str(tmp_path), "--formats", "review", "--yes",
+        # The recall sidecar seeds a person who may be outside the blood ring;
+        # this e2e pins sidecar consumption, so run the gate rollback.
+        "--no-blood-eligibility-gate",
     ])
 
 
