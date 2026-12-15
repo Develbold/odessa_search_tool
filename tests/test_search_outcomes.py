@@ -1,13 +1,16 @@
 """Per-category search outcome telemetry (R143 / FR-04).
 
-``search_all_categories`` already computes, per category, how many query
+``search_all_categories`` already computes, per category, which query
 orders it attempted and how many hits survived dedup and the village
 filter.  ``run_search`` already knows when an order died with a network/
 HTTP error -- but it logs a WARNING and returns ``[]``, which is
 indistinguishable from a genuinely empty result.  These tests pin the
-counts-only records that close that gap: one per searched category with an
-``empty`` / ``kept`` / ``error`` outcome, and the exception-kind list that
-lets the error case be recognised without storing any message text.
+per-category records that close that gap: one per searched category with an
+``empty`` / ``kept`` / ``error`` outcome, the attempted search orders (the
+caller-supplied search subjects -- in a multi-person crawl, crawl-discovered
+relatives included -- never hit titles, snippets or row text), and the
+exception-kind list that lets the error case be recognised without storing
+any message text.
 """
 
 from __future__ import annotations
@@ -123,7 +126,7 @@ def test_run_search_leaves_the_accumulator_untouched_on_a_cache_miss_abort():
 
 
 # ----------------------------------------------------------------------
-# search_all_categories: one counts-only record per category
+# search_all_categories: one record per category
 # ----------------------------------------------------------------------
 
 
@@ -220,12 +223,37 @@ def test_orders_attempted_is_two_without_proximity_and_three_with_it(monkeypatch
         assert session.search_outcomes[0]["orders_attempted"] == expected
 
 
-def test_record_shape_is_counts_only_in_fixed_key_order(monkeypatch):
+def test_record_carries_the_attempted_orders_name_list(monkeypatch):
+    """FR-04: the record names the search orders it attempted -- the exact
+    caller-supplied strings, given-first then surname-first, plus the
+    proximity form when that query is enabled."""
+    window = site.PROXIMITY_SEARCH_WINDOW
+    session = _FakeSession(categories=["Bessarabian Collection"])
+    _run_categories(monkeypatch, session)
+    assert session.search_outcomes[0]["orders"] == [
+        "Karl Stumpp", "Stumpp Karl", f"Karl w/{window} Stumpp",
+    ]
+
+
+def test_orders_name_list_always_matches_the_attempted_count(monkeypatch):
+    for proximity, expected in ((False, 2), (True, 3)):
+        session = _FakeSession(categories=["Bessarabian Collection"], proximity_search=proximity)
+        _run_categories(monkeypatch, session)
+        record = session.search_outcomes[0]
+        assert isinstance(record["orders"], list)
+        assert all(isinstance(order, str) for order in record["orders"])
+        assert len(record["orders"]) == record["orders_attempted"] == expected
+
+
+def test_record_shape_is_fixed_key_order_with_the_caller_orders(monkeypatch):
     session = _FakeSession(categories=["Bessarabian Collection"])
     _run_categories(monkeypatch, session)
     record = session.search_outcomes[0]
-    assert list(record) == ["category", "orders_attempted", "hits", "kept", "outcome"]
+    assert list(record) == [
+        "category", "orders", "orders_attempted", "hits", "kept", "outcome",
+    ]
     assert record["category"] == "Bessarabian Collection"
+    assert isinstance(record["orders"], list)
     for key in ("orders_attempted", "hits", "kept"):
         assert isinstance(record[key], int)
     assert record["outcome"] in {"kept", "empty", "error"}
@@ -255,11 +283,19 @@ def test_a_session_without_the_accumulators_is_tolerated(monkeypatch):
 # crawl.write_search_outcomes: the persisted artefact's contract
 # ----------------------------------------------------------------------
 
+# Synthetic caller-supplied search subjects only (INV-05): the record may
+# name the orders the caller itself searched, never a discovered name.
+_CALLER_ORDERS = ["Karl Stumpp", "Stumpp Karl"]
+_CALLER_ORDERS_WITH_PROXIMITY = [
+    *_CALLER_ORDERS, f"Karl w/{site.PROXIMITY_SEARCH_WINDOW} Stumpp",
+]
+
 
 def _records() -> list[dict]:
     return [
         {
             "category": "Bessarabian Collection",
+            "orders": _CALLER_ORDERS_WITH_PROXIMITY,
             "orders_attempted": 3,
             "hits": 4,
             "kept": 2,
@@ -267,6 +303,7 @@ def _records() -> list[dict]:
         },
         {
             "category": "Bibliography",
+            "orders": _CALLER_ORDERS,
             "orders_attempted": 2,
             "hits": 0,
             "kept": 0,
@@ -274,6 +311,7 @@ def _records() -> list[dict]:
         },
         {
             "category": "Odessa Gazette",
+            "orders": _CALLER_ORDERS_WITH_PROXIMITY,
             "orders_attempted": 3,
             "hits": 1,
             "kept": 0,
@@ -318,19 +356,41 @@ def test_writer_returns_the_payload_it_wrote(tmp_path):
     assert payload["categories"] == _records()
 
 
-def test_writer_shape_is_counts_only(tmp_path):
-    """Category strings, integer counts and an outcome enum only: no person
-    name, hit title, snippet or row text anywhere (INV-05-safe)."""
+def test_writer_shape_is_category_orders_and_counts_only(tmp_path):
+    """Category strings, the caller's own search orders, integer counts and an
+    outcome enum only: no hit title, snippet or row text anywhere (INV-05)."""
     _, path = _write(tmp_path)
     payload = json.loads(path.read_text(encoding="utf-8"))
-    allowed = {"category", "orders_attempted", "hits", "kept", "outcome"}
+    allowed = {"category", "orders", "orders_attempted", "hits", "kept", "outcome"}
+    caller_orders = set(_CALLER_ORDERS_WITH_PROXIMITY)
 
     for record in payload["categories"]:
         assert set(record) == allowed
         assert isinstance(record["category"], str)
+        assert isinstance(record["orders"], list)
+        # Every recorded name is one the caller itself supplied as a subject.
+        assert set(record["orders"]) <= caller_orders
         for key in ("orders_attempted", "hits", "kept"):
             assert isinstance(record[key], int)
         assert record["outcome"] in {"kept", "empty", "error"}
+
+
+def test_a_category_with_zero_search_attempts_persists_an_empty_orders_list(tmp_path):
+    """Zero attempts is an empty list -- never ``None``, never a failure."""
+    record = {
+        "category": "History Books",
+        "orders": [],
+        "orders_attempted": 0,
+        "hits": 0,
+        "kept": 0,
+        "outcome": "empty",
+    }
+    path = tmp_path / "fresh-output" / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}"
+    payload = crawl.write_search_outcomes([record], path)
+
+    assert payload["categories"][0]["orders"] == []
+    on_disk = json.loads(path.read_text(encoding="utf-8"))
+    assert on_disk["categories"][0]["orders"] == []
 
 
 # ----------------------------------------------------------------------
@@ -355,7 +415,7 @@ class _Transport:
     """Stub transport for crawl-level wiring tests.
 
     ``search_all_categories`` is stubbed (T02 exercises the writer wiring);
-    the stub records one counts-only outcome per searched person on the real
+    the stub records one per-category outcome per searched person on the real
     session, exactly as ``site.search_all_categories`` would.
     """
 
@@ -372,6 +432,11 @@ class _Transport:
         self.searches.append((given, surname))
         session.search_outcomes.append({
             "category": "Bessarabian Collection",
+            "orders": [
+                f"{given} {surname}",
+                f"{surname} {given}",
+                f"{given} w/{site.PROXIMITY_SEARCH_WINDOW} {surname}",
+            ],
             "orders_attempted": 3,
             "hits": 1,
             "kept": 1,
@@ -579,10 +644,17 @@ def test_real_search_path_persists_empty_error_and_kept_through_run_crawl(
     # The hit carried no row text, so the graph holds only the root person.
     assert len(list(graph.people())) == 1
 
-    # INV-05: the artefact is counts only -- no searched name, no row text.
+    # INV-05: the only name values are the search orders the caller supplied
+    # as its own subjects -- never a hit title, snippet, row text or
+    # exception message.
     serialized = outcomes_path.read_text(encoding="utf-8")
-    for forbidden in ("Otto", "Weber", "ConnectionReset"):
-        assert forbidden not in serialized
+    assert "ConnectionReset" not in serialized
+    for record in records:
+        assert isinstance(record["orders"], list)
+        assert record["orders"] == [
+            "Otto Weber", "Weber Otto",
+            f"Otto w/{site.PROXIMITY_SEARCH_WINDOW} Weber",
+        ]
 
 
 def test_telemetry_write_leaves_the_graph_byte_identical(tmp_path, monkeypatch):
