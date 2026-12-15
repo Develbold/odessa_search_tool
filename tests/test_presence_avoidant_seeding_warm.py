@@ -159,6 +159,11 @@ def _run_cli(monkeypatch, tmp_path) -> int:
         "--contact", "test@example.invalid",
         "--output-dir", str(tmp_path), "--yes",
         "--formats", "review",
+        # The presence-avoidant seeding gate is orthogonal to the M093
+        # blood-affinal traversal gate: run this battery gate-off so it
+        # exercises its own mechanism in isolation (the same pre-M093
+        # posture the golden pins were recorded under).
+        "--no-blood-eligibility-gate",
     ])
     return exit_code
 
@@ -243,6 +248,9 @@ def test_warm_absent_recall_still_seeds(tmp_path, monkeypatch):
         "--contact", "test@example.invalid",
         "--output-dir", str(tmp_path), "--yes",
         "--formats", "review",
+        # The absent seed is an out-of-ring person, so the blood gate must
+        # be off for the seeding mechanism to be tested in isolation.
+        "--no-blood-eligibility-gate",
     ]) == 0
 
     # The absent person seeds (searched after the root), the present one
@@ -283,6 +291,9 @@ def test_cold_run_byte_identity(tmp_path, monkeypatch):
         "--contact", "test@example.invalid",
         "--output-dir", str(tmp_path), "--yes",
         "--formats", "review",
+        # Cold-run identity is the pre-gate shape; keep the blood gate off
+        # so this pin tests the cold seeding path, not the blood filter.
+        "--no-blood-eligibility-gate",
     ]) == 0
 
     assert search_calls == [_ROOT, _PRESENT_SEED]
@@ -335,6 +346,9 @@ def test_different_base_does_not_suppress(tmp_path, monkeypatch):
         "--contact", "test@example.invalid",
         "--output-dir", str(tmp_path), "--yes",
         "--formats", "review",
+        # The recalled person is out-of-ring, so the blood gate must be off
+        # for the same-base scoping assertion to exercise the seed gate.
+        "--no-blood-eligibility-gate",
     ]) == 0
 
     assert search_calls == [_ROOT, _PRESENT_SEED]

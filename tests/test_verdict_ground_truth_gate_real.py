@@ -294,9 +294,14 @@ def test_real_corpus_gate_pins_floor_and_baseline(tmp_path):
         # not hold, so the zero-request replay must pin BOTH field
         # rollbacks (R142) and reproduce exactly the pre-feature traversal
         # the golden baseline was measured on: the M088 alternate-surname
-        # search and the M085 surname-less child derivation.
+        # search, the M085 surname-less child derivation, and the M093
+        # blood-affinal traversal gate.  The gate is default-on since
+        # M093/S02, so the warm cache holds the pre-gate shape; the rollback
+        # replays exactly the traversal the baseline was measured on, not a
+        # new baseline.
         "--no-alternate-surname-search",
         "--no-derive-child-search-subjects",
+        "--no-blood-eligibility-gate",
         "--on-miss", "abort",
     ]
 
