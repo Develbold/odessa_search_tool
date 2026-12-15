@@ -261,6 +261,18 @@ def _build_cli_argv(args: argparse.Namespace) -> list[str]:
         # traversal replay (and the certificate's gate-off posture) needs
         # the crawl's rollback forwarded unchanged.
         argv.append("--no-blood-eligibility-gate")
+    if args.allow_out_of_scope_subject:
+        # M093: forward the terminal override so a replay whose recorded
+        # explicit subject is out-of-ring reaches the gated-override posture
+        # instead of dying in the pre-flight in-band rc-2 refusal.
+        argv.append("--allow-out-of-scope-subject")
+    if args.ambiguity_fallback_max_requests is not None:
+        # M093: the scheduler's request cap, forwarded when the operator
+        # replays an A/B pair with a non-default bound.
+        argv.extend([
+            "--ambiguity-fallback-max-requests",
+            str(args.ambiguity_fallback_max_requests),
+        ])
     if args.gedcom_export_all:
         # The acceptance census reads <base>_blood_spouse_parents_closure.ged,
         # which the CLI only writes behind this opt-in. Forwarding the alias
@@ -346,13 +358,17 @@ def _newest_search_log(output_dir: Path) -> Path:
     return logs[-1]
 
 
-def _newest_scope_record(output_dir: Path) -> dict | None:
-    """The run's own ``<base>_scope_summary.json``, or ``None`` when absent.
+def _newest_scope_record(output_dir: Path, *, not_before_mtime: float | None = None) -> dict | None:
+    """This run's own ``<base>_scope_summary.json``, or ``None``.
 
-    Mirrors ``_newest_search_log``: the crawl writes exactly one scope artefact
-    per completed run, so the newest by modification time is this run's. The
-    record is consumed verbatim -- the certificate copies its ``gate_scope``
-    and four ring counts and never re-derives them (design contract 8.3).
+    Mirrors ``_newest_search_log``, with one honesty guard the reused
+    ``--output-dir`` case needs (review required change 3): when
+    *not_before_mtime* is given, a record whose mtime is not strictly newer
+    was written by an EARLIER run and is never attributed to this one -- a
+    completed run whose own non-fatal scope write failed must not silently
+    adopt the previous run's counts into its report and certificate.  The
+    record is consumed verbatim -- the certificate copies ``gate_scope`` and
+    the four ring counts and never re-derives them (design contract 8.3).
     """
     records = sorted(
         output_dir.glob(f"*{crawl.SCOPE_SUMMARY_SUFFIX}"),
@@ -361,6 +377,8 @@ def _newest_scope_record(output_dir: Path) -> dict | None:
     if not records:
         return None
     newest = records[-1]
+    if not_before_mtime is not None and newest.stat().st_mtime <= not_before_mtime:
+        return None
     try:
         return json.loads(newest.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -452,6 +470,19 @@ def main(argv: list[str] | None = None) -> int:
                              "pre-M093 traversal stays zero-request; a report from a "
                              "run with no scope artefact then states gate_scope "
                              "'full' about itself.")
+    parser.add_argument("--allow-out-of-scope-subject", action="store_true",
+                        help="Forward the crawl's M093 terminal override so a replay "
+                             "whose recorded explicit subject sits outside the ring "
+                             "stays zero-request: without it, the replay's pre-flight "
+                             "refusal (in-band rc 2) aborts the replay against a "
+                             "gated warm-record cache just like the live run it "
+                             "mirrors. The report records 'gated-override' from the "
+                             "run's own scope artefact.")
+    parser.add_argument("--ambiguity-fallback-max-requests", type=int, default=None,
+                        help="Forward a different bound for the M093 ambiguity "
+                             "fallback's request cap. The replay inherits the crawl's "
+                             "default (96) when omitted; forwarding a value keeps an "
+                             "A/B replay's two halves measuring the same scheduler.")
     parser.add_argument("--gedcom-export-all", action="store_true",
                         help="Forward --gedcom-export-all to the crawl so the replay writes "
                              "every opt-in GEDCOM scope (including "
@@ -490,6 +521,18 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     original = crawl.PoliteSession
     holder: list[_CacheOnlyReplaySession] = []
+    # Run-boundary marker for the scope record: a reused --output-dir may
+    # still hold the PREVIOUS run's <base>_scope_summary.json; a record whose
+    # mtime is not newer than this snapshot was written by that earlier run
+    # and must never be attributed to this one (review required change 3) --
+    # including a completed run whose own non-fatal scope write failed.
+    scope_records_before = sorted(
+        Path(args.output_dir).glob(f"*{crawl.SCOPE_SUMMARY_SUFFIX}"),
+        key=lambda p: p.stat().st_mtime,
+    )
+    scope_record_floor = (
+        scope_records_before[-1].stat().st_mtime if scope_records_before else None
+    )
 
     class _Capturing(_CacheOnlyReplaySession):
         def __init__(self, cfg: CrawlConfig, lgr) -> None:
@@ -548,11 +591,16 @@ def main(argv: list[str] | None = None) -> int:
         # sample count -- never a URL, a query body or a person name (INV-05).
         # Written before the exit decision so an aborted run carries its own
         # explanation as data, not just as text a consumer must scrape.
-        # The scope record belongs to this run only when the crawl completed.
-        # An aborted replay never reached the terminal scope artefact, so an
-        # older summary in --output-dir is another run's and must not be
-        # attributed to this one.
-        scope_record = None if aborted else _newest_scope_record(Path(args.output_dir))
+        # The scope record belongs to this run only when the crawl completed
+        # AND wrote the artefact inside this run's window: an aborted replay
+        # never reached the terminal scope artefact, and a completed run
+        # whose own scope write failed must not adopt an older summary in
+        # --output-dir -- it is another run's and must not be attributed to
+        # this one.
+        scope_record = (
+            None if aborted
+            else _newest_scope_record(Path(args.output_dir), not_before_mtime=scope_record_floor)
+        )
         report = _build_report(
             rc=rc,
             session=session,

@@ -13,7 +13,6 @@ from odessa_tool.models import Evidence, Relationship
 from odessa_tool.normalization import load_variant_table
 from odessa_tool.search_order import STRATEGIES, TIER_ORDER, SearchQueue
 
-
 # ---------------------------------------------------------------------------
 # Helpers (mirrors test_graph_lineage.py conventions)
 # ---------------------------------------------------------------------------
@@ -77,7 +76,7 @@ def test_strategies_values():
 # ---------------------------------------------------------------------------
 
 def test_ancestor_queued_after_collateral_is_popped_first():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, _root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolve)
 
@@ -96,7 +95,7 @@ def test_ancestor_queued_after_collateral_is_popped_first():
 # ---------------------------------------------------------------------------
 
 def test_arrival_order_within_tier_is_fifo():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, _root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolve)
 
@@ -115,7 +114,7 @@ def test_arrival_order_within_tier_is_fifo():
 # ---------------------------------------------------------------------------
 
 def test_bfs_mode_is_plain_fifo():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, _root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="bfs", resolve=resolve)
 
@@ -176,7 +175,7 @@ def test_repromotion_unconnected_becomes_ancestor_before_collateral():
 # ---------------------------------------------------------------------------
 
 def test_iter_yields_3tuples_in_service_order():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, _root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolve)
 
@@ -196,7 +195,7 @@ def test_iter_yields_3tuples_in_service_order():
 
 
 def test_iter_bfs_yields_arrival_order():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, _table, _root, _father, _grandfather, _uncle = _build_graph()
     q = SearchQueue(graph, strategy="bfs")
 
     entries = [("Wolthorst", "Steinmark", 2), ("Jakob", "Steinmark", 1)]
@@ -211,7 +210,7 @@ def test_iter_bfs_yields_arrival_order():
 # ---------------------------------------------------------------------------
 
 def test_len_and_bool():
-    graph, table, *_ = _build_graph()
+    graph, _table, *_ = _build_graph()
     q = SearchQueue(graph, strategy="bfs")
 
     assert len(q) == 0
@@ -227,7 +226,7 @@ def test_len_and_bool():
 
 
 def test_len_tracks_appends_and_pops():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, _root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolve)
 
@@ -251,7 +250,7 @@ def test_popleft_empty_raises_index_error():
 
 
 def test_popleft_empty_after_drain_raises():
-    graph, table, *_ = _build_graph()
+    graph, _table, *_ = _build_graph()
     q = SearchQueue(graph, strategy="bfs")
     q.append(("A", "B", 0))
     q.popleft()
@@ -266,7 +265,7 @@ def test_popleft_empty_after_drain_raises():
 def test_unresolvable_name_served_last_not_dropped():
     """A name not in the graph classifies 'unconnected' and is returned
     last, never dropped (INV-03 shape)."""
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, _root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolve)
 
@@ -312,7 +311,7 @@ def test_tier_counts_bfs():
 
 
 def test_tier_counts_direct_first():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, _root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolve)
 
@@ -333,7 +332,7 @@ def test_tier_counts_direct_first():
 # ---------------------------------------------------------------------------
 
 def test_peek_tier_returns_current_classification():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, _root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolve)
 
@@ -373,7 +372,7 @@ def _build_four_generation_graph():
 def test_ancestors_first_serves_ancestors_oldest_first():
     """Under ancestors-first the ancestor tier is served oldest-first, by
     generation descending, independent of arrival order."""
-    graph, table, root, father, grandfather, great_grandfather, uncle, child = \
+    graph, table, _root, _father, _grandfather, _great_grandfather, _uncle, _child = \
         _build_four_generation_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="ancestors-first", resolve=resolve)
@@ -391,7 +390,7 @@ def test_ancestors_first_serves_ancestors_oldest_first():
 
 def test_ancestors_first_arrival_tie_break_within_generation():
     """Two ancestors at the same generation keep arrival order (stable sort)."""
-    graph, table, root, father, grandfather, great_grandfather, uncle, child = \
+    graph, table, _root, _father, grandfather, _great_grandfather, _uncle, _child = \
         _build_four_generation_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="ancestors-first", resolve=resolve)
@@ -412,7 +411,7 @@ def test_ancestors_first_leaves_other_tiers_ordered_as_direct_first():
     descendant/collateral/unconnected tiers keep the same relative
     precedence as direct-first (ancestor < descendant < collateral <
     unconnected)."""
-    graph, table, root, father, grandfather, great_grandfather, uncle, child = \
+    graph, table, _root, _father, _grandfather, _great_grandfather, _uncle, _child = \
         _build_four_generation_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="ancestors-first", resolve=resolve)
@@ -436,7 +435,7 @@ def test_ancestors_first_leaves_other_tiers_ordered_as_direct_first():
 def test_ancestors_first_iter_matches_popleft_order():
     """__iter__ under ancestors-first yields the same oldest-first order
     popleft returns, without mutating the queue."""
-    graph, table, root, father, grandfather, great_grandfather, uncle, child = \
+    graph, table, _root, _father, _grandfather, _great_grandfather, _uncle, _child = \
         _build_four_generation_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(graph, strategy="ancestors-first", resolve=resolve)
@@ -500,7 +499,7 @@ def _add_blood_child(graph, father, given, surname, table, depth=1):
 
 
 def test_gate_admits_only_in_scope_entries():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(
         graph, strategy="direct-first", resolve=resolve,
@@ -521,7 +520,7 @@ def test_gate_admits_only_in_scope_entries():
 
 
 def test_gate_retains_an_ineligible_entry_for_a_later_version():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, root, father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(
         graph, strategy="direct-first", resolve=resolve,
@@ -544,12 +543,15 @@ def test_gate_retains_an_ineligible_entry_for_a_later_version():
     assert q
     assert q.popleft() == entry
     assert len(q) == 0
-    assert q.excluded_names == set(), "a name admitted later is not excluded"
+    assert q.excluded_names == {("Ida", "Winteraue")}, (
+        "sticky: the earlier refusal is remembered even after a later "
+        "admission re-scopes the name (SPEC section 2.2)"
+    )
 
 
 @pytest.mark.parametrize("strategy", ["ancestors-first", "direct-first", "bfs"])
 def test_gate_applies_under_all_three_strategies(strategy):
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(
         graph, strategy=strategy, resolve=resolve,
@@ -570,7 +572,7 @@ def test_gate_applies_under_all_three_strategies(strategy):
 
 
 def test_gate_off_leaves_the_pop_sequence_byte_identical():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, _root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     entries = [
         ("Wolthorst", "Steinmark", 2),  # collateral tier
@@ -610,7 +612,7 @@ def test_tier_order_stays_the_five_labels():
 
 
 def test_excluded_names_accumulates_distinct_names():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, root, _father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(
         graph, strategy="direct-first", resolve=resolve,
@@ -621,7 +623,10 @@ def test_excluded_names_accumulates_distinct_names():
     q.append(("Jakob", "Steinmark", 1))
 
     assert q.popleft() == ("Jakob", "Steinmark", 1)
-    assert q.excluded_names == set(), "an admitted entry's name is never recorded"
+    # One popleft scans the whole service order, so the refused name is
+    # recorded on the same pass that serves Jakob (deterministic in
+    # arrival order); the admitted first occurrence stops the recording.
+    assert q.excluded_names == {("Ida", "Winteraue")}, "refusals recorded on the serving pass"
 
     with pytest.raises(IndexError):
         q.popleft()
@@ -629,8 +634,32 @@ def test_excluded_names_accumulates_distinct_names():
     assert len(q) == 2, "both refused entries survive"
 
 
+def test_gate_records_refusals_beyond_the_last_eligible_entry():
+    """A refused name enqueued AFTER the last eligible entry is recorded on
+    the first popleft that scans the order -- the artefact never depends
+    on how far the serving walk happened to reach (review finding 5's
+    scan-order sensitivity)."""
+    graph, table, root, _father, _grandfather, _uncle = _build_graph()
+    resolve = _make_resolver(graph, table)
+    q = SearchQueue(
+        graph, strategy="bfs", resolve=resolve,
+        eligible=_scope_eligible(graph, root),
+    )
+    late_refused = ("Ida", "Winteraue", 1)
+    q.append(("Jakob", "Steinmark", 1))
+    q.append(late_refused)  # after the last eligible entry
+
+    # bfs serves the arrival head without ever scanning past it under the
+    # old walk; the whole-order scan records the late refusal now.
+    assert q.popleft() == ("Jakob", "Steinmark", 1)
+    assert q.excluded_names == {("Ida", "Winteraue")}, (
+        "the late refused name is recorded even though the walk served "
+        "the head first"
+    )
+
+
 def test_popleft_raises_index_error_when_only_ineligible_remains():
-    graph, table, root, father, grandfather, uncle = _build_graph()
+    graph, table, root, father, _grandfather, _uncle = _build_graph()
     resolve = _make_resolver(graph, table)
     q = SearchQueue(
         graph, strategy="direct-first", resolve=resolve,

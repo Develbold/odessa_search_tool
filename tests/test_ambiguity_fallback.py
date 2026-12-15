@@ -153,7 +153,8 @@ def _config(tmp_path, **overrides) -> CrawlConfig:
 # The mid-crawl planting: one flagged ancestor + its one-hop neighbourhood
 # ---------------------------------------------------------------------------
 
-def _plant(graph, variant_table) -> dict:
+def _plant(graph, variant_table, *, wife_suffix: str | None = None,
+           plain_name_collides: bool = False) -> dict:
     """Plant the split-identity class and Friedrich's second marriage.
 
     Mirrors exactly the graph state a real same-name conflict and a real
@@ -161,6 +162,14 @@ def _plant(graph, variant_table) -> dict:
     canonical suffix for the ancestor's name (the *only* trigger the fallback
     reads) plus recorded spouse/parent edges for a second wife and her
     parents.  Public graph surface only -- nothing here touches the fallback.
+
+    ``wife_suffix`` records the second wife as a split-off ``(given, surname,
+    suffix)`` identity with no default-key slot (review required change 1,
+    class (a)); ``plain_name_collides`` additionally records a DIFFERENT
+    plain ``Christine /Brenner/`` (Otto's blood aunt) so the wife's default
+    key resolves to that other identity instead of only ``None`` -- either
+    way the pop contract cannot serve the wife and the neighbour must be
+    skipped, not enqueued.
     """
     evidence = Evidence(
         document_url=_URL_PLANTED,
@@ -170,9 +179,23 @@ def _plant(graph, variant_table) -> dict:
         pattern_name="fixture",
     )
     friedrich = graph.get_or_create_person("Friedrich", "Brenner", variant_table, 1)
-    christine = graph.get_or_create_person("Christine", "Brenner", variant_table, 1)
+    aunt_id = None
+    if plain_name_collides:
+        # A DIFFERENT plain Christine Brenner (Otto's blood aunt), created
+        # FIRST so the write-once identity index hands the default
+        # (Christine, Brenner) slot to her: the wife's default key then
+        # resolves to the aunt, and an enqueued default-key entry would
+        # serve the wrong person or nothing at all.
+        aunt_id = graph.get_or_create_person(
+            "Christine", "Brenner", variant_table, 1,
+        )
+    christine = graph.get_or_create_person(
+        "Christine", "Brenner", variant_table, 1,
+        identity_suffix=wife_suffix,
+    )
     konrad = graph.get_or_create_person("Konrad", "Fischer", variant_table, 2)
     pauline = graph.get_or_create_person("Pauline", "Fischer", variant_table, 2)
+
     # A same-named split-off identity: the graph's own identity-split class.
     split = graph.get_or_create_person(
         "Friedrich", "Brenner", variant_table, 1, identity_suffix="1881-05-05",
@@ -193,6 +216,7 @@ def _plant(graph, variant_table) -> dict:
     return {
         "friedrich": friedrich.id,
         "christine": christine.id,
+        "aunt": aunt_id,
         "konrad": konrad.id,
         "pauline": pauline.id,
         "split": split.id,
@@ -213,7 +237,8 @@ def _plant(graph, variant_table) -> dict:
 
 
 def _install_stubs(
-    monkeypatch, calls, append_log, requests_per_search, planted,
+    monkeypatch, calls, append_log, requests_per_search, planted, *,
+    wife_suffix: str | None = None, plain_name_collides: bool = False,
 ) -> None:
     hits = _hits()
     docs = _docs()
@@ -235,7 +260,10 @@ def _install_stubs(
         # class and second marriage cannot re-admit either of them.  The next
         # iteration's fallback step is the first one that can see the plant.
         if (given, surname) == ("Marta", "Keller") and not planted:
-            planted.update(_plant(state.graph, state.variant_table))
+            planted.update(_plant(
+                state.graph, state.variant_table,
+                wife_suffix=wife_suffix, plain_name_collides=plain_name_collides,
+            ))
         return hits.get((given, surname), [])
 
     def fake_fetch_document(session, url, logger):
@@ -256,11 +284,15 @@ def _install_stubs(
 
 def _run(
     config, monkeypatch, *, requests_per_search: int = 0,
+    wife_suffix: str | None = None, plain_name_collides: bool = False,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]], dict, object]:
     calls: list[tuple[str, str]] = []
     append_log: list[tuple[str, str]] = []
     planted: dict = {}
-    _install_stubs(monkeypatch, calls, append_log, requests_per_search, planted)
+    _install_stubs(
+        monkeypatch, calls, append_log, requests_per_search, planted,
+        wife_suffix=wife_suffix, plain_name_collides=plain_name_collides,
+    )
     # The CrawlState is a pure observer (tui.py): passing it changes nothing
     # about the crawl, and it exposes the run's own graph to the stubbed
     # search seam so the fixture can plant its mid-crawl state.
@@ -311,7 +343,7 @@ def test_flagged_ancestor_triggers_the_one_hop_affinal_sweep(monkeypatch, tmp_pa
     never searched (the M085 terminal contract).
     """
     config = _config(tmp_path)
-    calls, _appends, planted, graph = _run(config, monkeypatch)
+    calls, _appends, planted, _graph = _run(config, monkeypatch)
     searched = {f"{given} {surname}" for given, surname in calls}
 
     assert planted, "the fixture must have planted the flagged ancestor mid-crawl"
@@ -520,3 +552,75 @@ def test_ungated_run_never_enqueues_a_fallback_subject(monkeypatch, tmp_path):
     summary = _scope_summary(config)
     assert summary["gate_scope"] == "full"
     assert summary["fallback_searches"] == 0
+
+# ---------------------------------------------------------------------------
+# 6. Unservable neighbours are skipped, never enqueued (review required
+#    change 1: the wedge classes)
+# ---------------------------------------------------------------------------
+
+def test_fallback_skips_a_split_identity_spouse_and_continues(monkeypatch, tmp_path):
+    """A second wife recorded only as a ``(given, surname, suffix)`` identity
+    has no default-key slot: the pop-time resolve can never serve her, so a
+    default-key enqueue would be refused at every pop and the sweep would
+    wait on it forever (review class (a)).
+
+    The scheduler skips her at admit time instead; her parents -- plain
+    identities the pop contract CAN serve -- are still admitted and served,
+    so the sweep continues, and the artefact counts only searches that
+    actually happened."""
+    config = _config(tmp_path)
+    calls, append_log, _planted, _graph = _run(
+        config, monkeypatch, wife_suffix="1870-01-01",
+    )
+
+    wife_key = person_identity_key("Christine", "Brenner", load_variant_table())
+    assert wife_key.is_matchable
+    assert ("Christine", "Brenner") not in calls, (
+        "the split-identity wife is unresolvable as a default-key entry and "
+        "must be skipped, not enqueued and wedged on"
+    )
+    assert ("Christine", "Brenner") not in append_log
+    assert ("Konrad", "Fischer") in calls and ("Pauline", "Fischer") in calls, (
+        "the sweep must continue past the skipped candidate to her parents"
+    )
+    assert ("Gustav", "Brenner") not in calls and ("Berta", "Brenner") not in calls, (
+        "the terminal contract holds for the neighbours that were served"
+    )
+    summary = _scope_summary(config)
+    assert summary["fallback_searches"] == 2, (
+        "the artefact counts only the two served neighbour searches"
+    )
+
+
+def test_fallback_skips_a_default_key_collision_neighbour(monkeypatch, tmp_path):
+    """A second wife whose canonical name collides with a different identity
+    that holds the write-once default-key slot must not be enqueued either:
+    the pop would resolve the default key to the slot holder (a DIFFERENT
+    person -- Otto's blood aunt, recorded first), so serving the entry would
+    search the wrong person and the scheduler would wait on an identity the
+    search never visits (review class (a)'s collision form).
+
+    The skip is name-free and the sweep continues to the servable parents."""
+    config = _config(tmp_path)
+    calls, _append_log, planted, _graph = _run(
+        config, monkeypatch, wife_suffix="1870-01-01", plain_name_collides=True,
+    )
+
+    assert ("Christine", "Brenner") not in calls, (
+        "the colliding-name wife is not servable through the default key and "
+        "must be skipped"
+    )
+    assert ("Konrad", "Fischer") in calls and ("Pauline", "Fischer") in calls, (
+        "the sweep continues past the skipped candidate"
+    )
+    # Plant-time identity proof: the colliding aunt is recorded first and
+    # holds the default-key slot; the wife carries the suffix identity.  The
+    # aunt may be merged away post-crawl (a fact-less isolated placeholder),
+    # so the ids are asserted from the plant snapshot, never from the graph.
+    assert planted["aunt"] is not None and planted["aunt"] != planted["christine"], (
+        "the fixture planted the aunt before the wife, so the write-once "
+        "default slot belongs to the aunt"
+    )
+    assert planted["christine"] is not None
+    summary = _scope_summary(config)
+    assert summary["fallback_searches"] == 2

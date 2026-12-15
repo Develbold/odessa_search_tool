@@ -75,7 +75,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 @dataclass
 class KinshipData:
-    """The kinship CSV's per-person classification (counts only, no names here)."""
+    """The kinship CSV's per-person classification. Nothing named is printed: the fields hold name forms in memory, and no row of any printed payload is a person name or a URL (INV-05)."""
 
     given: dict[str, str] = field(default_factory=dict)
     surname: dict[str, str] = field(default_factory=dict)
@@ -207,7 +207,7 @@ class SearchedSet:
 
     tier_counts: Counter = field(default_factory=Counter)
     names: set[str] = field(default_factory=set)
-    get_miss_fetchers: dict[str, str] = field(default_factory=dict)
+    get_miss_fetchers: dict[str, str | None] = field(default_factory=dict)
 
 
 def searched_set_from_log(path: Path) -> SearchedSet:
@@ -248,13 +248,34 @@ class CacheReport:
 def scan_cache(cache_dir: Path, pairs: set[tuple[str, str]],
                target_docs: set[str]) -> CacheReport:
     """One pass over the compressed cache: per-name form counts and, for each
-    target document, which search names' responses list it."""
+    target document, which search names' responses list it.
+
+    Globs BOTH on-disk formats ``cache_store`` reads: the gzip entries
+    ``<key>.json.gz`` and the legacy plain ``<key>.json`` ones the
+    pre-migration cache still holds (review suggestion section: the gz-
+    only glob undercounted a plain cache). Plain files are read directly,
+    not through gzip, and a key carrying both files is read from its gz
+    copy (``cache_store``'s read order), so a mixed cache counts each key
+    once.
+    """
     report = CacheReport()
     report.doc_inscope = {u: set() for u in target_docs}
     report.doc_outscope = {u: set() for u in target_docs}
-    for path in cache_dir.glob("*.json.gz"):
+    seen_keys: set[str] = set()
+    for path in sorted(
+        (*cache_dir.glob("*.json.gz"), *cache_dir.glob("*.json")),
+        key=lambda p: (p.name.endswith(".json.gz"), p.name),
+        reverse=True,
+    ):
+        # gz-first, plain-second: a key with both files is read from its gz
+        # copy once; the legacy plain copy of an already-read key is skipped.
+        key = path.name[: -len(".gz")] if path.name.endswith(".json.gz") else path.name
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
         try:
-            with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
+            opener = gzip.open if path.name.endswith(".json.gz") else open
+            with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
                 entry = json.load(fh)
         except (OSError, json.JSONDecodeError):
             continue
@@ -309,7 +330,7 @@ _SPLIT_NOTE_MARKER = (
 
 @dataclass(frozen=True)
 class AncestorCoverageRecord:
-    """One ancestor's in-scope reachability (counts only, no names)."""
+    """One ancestor's in-scope reachability (nothing named is printed; the record keys on the id)."""
 
     person_id: str
     degree: int
@@ -332,7 +353,7 @@ class AncestorCoverageReport:
 
 @dataclass(frozen=True)
 class AncestorCompletenessRecord:
-    """One ancestor's completeness (counts only, no names, URLs or text)."""
+    """One ancestor's completeness (nothing named is printed; the record keys on the id and never carries names, URLs or text)."""
 
     person_id: str
     degree: int
@@ -570,7 +591,7 @@ def main(argv: list[str] | None = None) -> int:
     for cat, n in misses.scope_by_cat.most_common():
         print(f"  {cat}: {n}")
     print("GET-miss docs: fetcher in-scope per url:")
-    for url, fetcher in searched.get_miss_fetchers.items():
+    for _url, fetcher in searched.get_miss_fetchers.items():
         verdict = "no" if fetcher is None else (
             "yes" if match_scope(fetcher, pairs) else "no")
         print(f"  fetcher-in-scope: {verdict}")

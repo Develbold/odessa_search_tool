@@ -3369,7 +3369,7 @@ def process_search_hit(
         if not identity_suffix:
             for (
                 parent_given, parent_surname, parent_birth_year, parent_birth_place,
-                child_row_birth_year, child_row_birth_place,
+                child_row_birth_year, _child_row_birth_place,
             ) in children_parents.get(
                 (fact_given, fact_surname), []
             ):
@@ -6377,21 +6377,16 @@ def write_scope_summary(counts: dict, path: Path) -> dict:
 
     The scope artefact is a second counts-only document, deliberately kept
     out of :func:`write_run_summary` (whose six-key payload is pinned by
-    ``tests/test_run_summary.py`` and must not grow).  Exactly nine keys in
-    this fixed order::
-
-        {"gate_scope", "blood", "affinal", "in_law_parents", "total",
-         "excluded_candidates", "byproduct_notes", "fallback_searches",
-         "fallback_cap"}
-
-    ``gate_scope`` is the only string (``gated`` / ``gated-override`` /
-    ``full``); every other value is an integer.  The four ring counts come
-    from the same memoized ``kinship.blood_scope_counts`` call the gate's
+    ``tests/test_run_summary.py`` and must not grow).  Exactly the nine
+    contract keys of SPEC section 3.3, in that pinned fixed order, with
+    ``gate_scope`` the only string and the four ring counts coming from the
+    same memoized ``kinship.blood_scope_counts`` call the gate's
     ``blood_scope_ids`` reads, so the artefact and the gate cannot disagree.
     ``excluded_candidates`` is the queue's refused-name accumulator size,
     never subtracted from ``total``; ``byproduct_notes`` and
-    ``fallback_searches`` are the passes' own returned counts, and
-    ``fallback_cap`` is ``config.ambiguity_fallback_max_requests``.
+    ``fallback_searches`` are the passes' own returned counts (served
+    admissions for the fallback); ``fallback_cap`` is
+    ``config.ambiguity_fallback_max_requests``.
 
     Counts plus one enum only -- never a person, place, URL, query body or
     document text (INV-05).  Written for both gated and ungated runs, because
@@ -6494,7 +6489,9 @@ def record_out_of_scope_byproducts(
 # an edge is recorded, so an iteration with no counter change costs one
 # dictionary lookup plus a tuple compare.  Weak-keyed like kinship._MEMO: a
 # finished crawl's graph (and this entry) can be collected.
-_FALLBACK_TRIGGER_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_FALLBACK_TRIGGER_MEMO: weakref.WeakKeyDictionary[
+    "PersonGraph", tuple[tuple[str, str, str], frozenset[str]],
+] = weakref.WeakKeyDictionary()
 
 
 def ambiguity_fallback_ancestors(
@@ -6551,7 +6548,7 @@ def ambiguity_fallback_ancestors(
             ):
                 flagged.add(person_id)
                 continue
-            if graph._is_split_identity(person_id):  # noqa: SLF001 -- the graph's own class
+            if graph._is_split_identity(person_id):
                 flagged.add(person_id)
     except Exception as exc:  # noqa: BLE001 -- diagnostic only, never fatal
         _FALLBACK_TRIGGER_MEMO[graph] = (key, frozenset())
@@ -6598,8 +6595,11 @@ class _AmbiguityFallbackScheduler:
 
     Admission is idempotent per ancestor (``_admitted_ancestors``, a
     crawl-local set), so repeated iterations do not re-enqueue the same
-    neighbourhood.  ``enqueued`` is the scheduler's own count -- the scope
-    artefact's ``fallback_searches`` key (counts only, INV-05).
+    neighbourhood.  ``enqueued`` is the scheduler's own admission count and
+    ``served`` the count of those admissions whose search actually ran --
+    the scope artefact's ``fallback_searches`` key carries ``served``, so a
+    candidate that can never be served is never reported as a search
+    (counts only, INV-05).
     """
 
     def __init__(
@@ -6637,10 +6637,15 @@ class _AmbiguityFallbackScheduler:
         # The identity admitted and not yet served.  Nothing further is
         # admitted while it is outstanding: the cap reads a request delta, so
         # one outstanding admission is what bounds the overshoot to at most
-        # one person's search (SPEC section 7.2).
+        # one person's search (SPEC section 7.2).  An outstanding admission
+        # that can no longer be served (its entry stopped resolving in-ring
+        # after the graph moved under it) is abandoned below rather than
+        # wedging every later step on it.
         self._outstanding: tuple[str, str] | None = None
+        self._outstanding_name: tuple[str, str, int] | None = None
         self._stopped = False
         self.enqueued = 0
+        self.served = 0
 
     def step(self) -> int:
         """Run one per-iteration pass; return the cumulative admitted count.
@@ -6662,13 +6667,39 @@ class _AmbiguityFallbackScheduler:
             # sweep the cap already stopped never restarts.
             return self.enqueued
         if self._outstanding is not None:
-            if self._outstanding not in self._visited_identities:
-                # The last admitted person has not been served yet, so the
-                # request counter has not moved on their account: admitting
-                # another now would let the sweep overshoot the cap by more
-                # than one person's search.
-                return self.enqueued
-            self._outstanding = None
+            if self._outstanding in self._visited_identities:
+                # The outstanding admission's search has run (its identity
+                # joined the served set): it moves the request counter, so
+                # the next admission may resume.
+                self.served += 1
+                self._outstanding = None
+                self._outstanding_name = None
+            else:
+                # Still unserved.  Re-ask the queue whether the enqueued name
+                # is still servable: a graph move can silently re-scope the
+                # entry out of the pop contract (an out-of-ring neighbour,
+                # a name whose identity has no default-key slot) and the
+                # entry would then be refused at every pop -- waiting on it
+                # forever would wedge the sweep (review required change 1).
+                # Abandon the admission truthfully: it is never counted as a
+                # search, and the sweep proceeds to the next candidate.
+                if self._queue.would_serve(self._outstanding_name) is None:
+                    self._outstanding = None
+                    self._outstanding_name = None
+                    self._logger.info(
+                        "Ambiguity fallback: one admitted subject's queue entry "
+                        "is no longer servable after the latest graph change; "
+                        "abandoned without a search (%d admitted, %d served in "
+                        "this run).",
+                        self.enqueued,
+                        self.served,
+                    )
+                else:
+                    # The last admitted person has not been served yet, so the
+                    # request counter has not moved on their account: admitting
+                    # another now would let the sweep overshoot the cap by more
+                    # than one person's search.
+                    return self.enqueued
         # Refresh the version-memoized trigger scan and queue each newly
         # flagged ancestor's one-hop neighbourhood exactly once (idempotent
         # per ancestor -- a cap cut-off is never retried later).
@@ -6738,7 +6769,21 @@ class _AmbiguityFallbackScheduler:
         return self._session.request_count - self._baseline >= cap
 
     def _admit(self, person_id: str) -> bool:
-        """Enqueue one neighbour as a terminal direct subject; True if added."""
+        """Enqueue one neighbour as a terminal direct subject; True if added.
+
+        A candidate the pop-time contract cannot serve is skipped instead of
+        enqueued (same ``queue.would_serve`` verdict a pop would reach), in
+        either of two reproduced classes: the candidate's identity has no
+        default-key slot (a split-off second wife recorded as a suffixed
+        identity resolves ``None`` or to another same-named identity), or a
+        pedigree-collapse neighbour sits outside the ring (an in-law clause
+        reads only the parents of affinal spouses, so the parent of a
+        spouse that is in the ring through its own blood path is an
+        out-of-ring orphan).  Enqueueing either would wedge the sweep that
+        waits for the entry to be served (review required change 1) and
+        count a search that never happens; skipping is name-free and
+        honest, and the candidate keeps its byproduct/recall surface.
+        """
         person = self._graph.get_person(person_id)
         identity = _person_identity_key(person, self._variant_table)
         if identity in self._visited_identities:
@@ -6751,13 +6796,24 @@ class _AmbiguityFallbackScheduler:
         ):
             # A recall seed / explicit subject / earlier fallback admission.
             return False
-        self._queue.append(
-            (person.primary_given, person.primary_surname,
-             self._config.max_tree_search_depth)
+        entry = (
+            person.primary_given, person.primary_surname,
+            self._config.max_tree_search_depth,
         )
+        resolved_id = self._queue.would_serve(entry)
+        if resolved_id is None or resolved_id != person.id:
+            self._logger.info(
+                "Ambiguity fallback: one flagged ancestor's neighbour is not "
+                "servable as a terminal subject (unresolvable or gate-refused "
+                "entry) and is skipped without a search (%d admitted in this run).",
+                self.enqueued,
+            )
+            return False
+        self._queue.append(entry)
         self._terminal_subject_identities.add(identity)
         self._admitted_identities.add(identity)
         self._outstanding = identity
+        self._outstanding_name = entry
         self.enqueued += 1
         if self._baseline is None:
             self._baseline = self._session.request_count
@@ -7694,10 +7750,17 @@ def run_crawl(
     # exit and is never subtracted from ``total`` (a refused name can still be
     # admitted by the section-4 ripple).  ``byproduct_notes`` is the byproduct
     # pass's own returned count and ``fallback_searches`` the ambiguity
-    # scheduler's admitted-person count (0 under the rollback, where the
-    # scheduler never runs); ``fallback_cap`` is the configured bound.  Counts
-    # plus one enum only (INV-05).  Same failure contract as the run summary:
-    # one WARNING, never a failed crawl.
+    # scheduler's SERVED-admission count -- admissions whose search actually
+    # ran, so an abandoned (un-servable) admission never reports a search
+    # it did not spend (0 under the rollback, where the scheduler never
+    # runs); ``fallback_cap`` is the configured bound.  Counts plus one enum
+    # only (INV-05).  Same failure contract as the run summary: one WARNING,
+    # never a failed crawl.
+    # A crawl that exits through ``__bool__`` (an all-refused tail) or a
+    # budget break never pops again, so the loop exit records every still-
+    # pending refusal once (review required change 5): the artefact stops
+    # depending on how deep the last serving walk reached.
+    queue.record_pending_refusals()
     try:
         scope_path = (
             config.output_dir / f"{config.export_base_name}{SCOPE_SUMMARY_SUFFIX}"
@@ -7705,7 +7768,7 @@ def run_crawl(
         ring_blood, ring_affinal, ring_in_law, ring_total = blood_scope_counts(
             graph, root_person.id,
         )
-        fallback_searches = fallback.enqueued if fallback is not None else 0
+        fallback_searches = fallback.served if fallback is not None else 0
         scope_summary = write_scope_summary(
             {
                 "gate_scope": gate_scope,

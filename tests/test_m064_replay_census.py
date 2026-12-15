@@ -1173,6 +1173,8 @@ def test_runner_forwards_the_m064_mint_guard_rollback():
         no_alternate_surname_search=False,
         no_derive_child_search_subjects=False,
         no_blood_eligibility_gate=False,
+        allow_out_of_scope_subject=False,
+        ambiguity_fallback_max_requests=None,
         gedcom_export_all=False,
     )
     argv = runner._build_cli_argv(args)

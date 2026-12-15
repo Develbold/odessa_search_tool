@@ -16,7 +16,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -24,7 +26,7 @@ import pytest
 from odessa_tool import crawl
 from odessa_tool.cache_store import cache_key, write_entry
 from odessa_tool.config import CrawlConfig
-from odessa_tool.http_client import CacheMissError, _CachedResponse
+from odessa_tool.http_client import CacheMissError
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "reexport_cache_only.py"
 _spec = importlib.util.spec_from_file_location("reexport_cache_only", _SCRIPT)
@@ -533,6 +535,48 @@ def test_report_json_written_by_main_copies_the_scope_record(monkeypatch, tmp_pa
     assert report["scope_affinal"] == 69
     assert report["scope_in_law_parents"] == 76
     assert report["scope_total"] == 467
+
+
+def test_report_does_not_borrow_a_stale_scope_record(monkeypatch, tmp_path):
+    """A COMPLETED run whose own non-fatal scope write failed must not adopt
+    the previous run's scope record from a reused ``--output-dir`` (review
+    required change 3): ``_newest_scope_record`` accepts only a record whose
+    mtime is newer than the pre-run snapshot, so the report falls back to
+    the flag posture with counts ``None`` -- never another run's counts."""
+    out = tmp_path / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    stale = {
+        "gate_scope": "gated", "blood": 322, "affinal": 69,
+        "in_law_parents": 76, "total": 467, "excluded_candidates": 0,
+        "byproduct_notes": 0, "fallback_searches": 0, "fallback_cap": 10,
+    }
+    (out / "Wilhelm_Gruneberg_scope_summary.json").write_text(
+        json.dumps(stale), encoding="utf-8")
+    # Age the stale record below the snapshot's time resolution.
+    old = time.time() - 10.0
+    os.utime(out / "Wilhelm_Gruneberg_scope_summary.json", (old, old))
+
+    def fake_cli_main(argv):
+        out2 = Path(argv[argv.index("--output-dir") + 1])
+        (out2 / "search_log_20260101_000001.txt").write_text(
+            "00:00:00  DEBUG     POST (cached) https://example.invalid/hsearch\n",
+            encoding="utf-8",
+        )
+        # The crawl completes (rc 0) but its own scope write FAILS silently
+        # (the crawl catches and warns): nothing new is written here.
+        return 0
+
+    monkeypatch.setattr(_reexport.cli, "main", fake_cli_main)
+    report_path = tmp_path / "provenance.json"
+    rc = _reexport.main(_runner_args(tmp_path, "--report-json", str(report_path)))
+    assert rc == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["gate_scope"] == "gated", (
+        "flag-derived posture, not the stale record's copied counts"
+    )
+    assert report["scope_blood"] is None and report["scope_total"] is None, (
+        "counts this run did not measure stay None -- never another run's"
+    )
 
 
 def test_aborted_report_does_not_borrow_an_older_scope_record(monkeypatch, tmp_path):

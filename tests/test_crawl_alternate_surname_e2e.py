@@ -322,3 +322,69 @@ def test_rollback_mirror_direction_adds_no_married_surname_facts(
     assert not _has_person(graph, "Otto", "Weber")
     assert not _has_person(graph, "Karl", "Weber")
     assert not _people(graph, "Anna", "Weber")
+
+def test_gate_refuses_and_retains_the_alternate_surname_enqueue(monkeypatch, tmp_path):
+    """The M088 x gate interplay (review required change 4, contract
+    resolution): under the DEFAULT-ON blood-eligibility gate the
+    alternate-surname terminal subject is refused and retained — the identity
+    index is write-once under the primary surname, so the geb. alternate
+    enqueue resolves to no Person and the pop-time gate does not admit an
+    unresolvable name, where the pre-gate queue served the name through the
+    unconnected tier.  The residual is the documented one (SPEC section 3
+    residual paragraph, README's --no-alternate-surname-search row): the
+    refusal is the INV-03 shape (retained entry, recorded name), never a
+    dropped search, and it counts in the scope artefact's
+    ``excluded_candidates``; the rollback ``--no-blood-eligibility-gate``
+    restores the pre-gate serving exactly (the file's other tests)."""
+    searches: list[tuple[str, str]] = []
+    json_import = __import__("json", fromlist=["json"])
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(
+        session, form_config, g, s, logger, village_filter, max_hits, state=None,
+    ):
+        searches.append((g, s))
+        return [
+            SearchHit(document_url=url, snippet=_DOCUMENTS[url])
+            for url in _HITS_BY_NAME.get((g, s), [])
+        ]
+
+    def fake_fetch_document(session, url, logger):
+        return _DOCUMENTS.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Anna",
+        surname="Weber",
+        max_tree_search_depth=0,
+        max_generations=0,
+        max_requests=100,
+        use_cache=False,
+        contact="test@example.invalid",
+        output_dir=tmp_path,
+        # The gate stays DEFAULT-ON: this test pins the interplay, and the
+        # alternate seam stays on (default) to show its enqueue is what is
+        # refused.
+    )
+    graph = crawl.run_crawl(config, _LOG)
+    assert searches == [("Anna", "Weber")], (
+        "under the gate only the seed is searched: the alternate-surname "
+        "enqueue resolves to no Person and is refused at the pop"
+    )
+    assert _has_person(graph, "Anna", "Weber")
+    assert not _has_person(graph, "Anna", "Mueller"), (
+        "the refused alternate never reaches a search that would record the "
+        "maiden-indexed rows"
+    )
+    summary = json_import.loads(
+        (tmp_path / "Weber_Anna_scope_summary.json").read_text(encoding="utf-8")
+    )
+    assert summary["gate_scope"] == "gated"
+    assert summary["excluded_candidates"] == 1, (
+        "the sticky refused-name accumulator records the alternate enqueue"
+    )

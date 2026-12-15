@@ -318,7 +318,9 @@ def kinship_of(graph: "PersonGraph", root_id: str) -> dict[str, Kinship]:
 # (``blood_scope_ids`` and ``blood_scope_counts``) so the gate's decisions and
 # the scope artefact's arithmetic cannot be read from different populations,
 # exactly like ``_MEMO``/``_CONNECTION_MEMO`` above.
-_SCOPE_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_SCOPE_MEMO: weakref.WeakKeyDictionary[
+    "PersonGraph", tuple[tuple[str, str, str], tuple[int, int, int, int]],
+] = weakref.WeakKeyDictionary()
 
 
 def _compute_scope(

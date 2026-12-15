@@ -202,11 +202,20 @@ The admission rule is the predicate's contract, stated once in three cases:
    truthful instead of a floor degradation — and it includes a name that
    resolves to no Person at all. The consequence is stated plainly rather than
    hidden: the exclusion is defined over recorded people, so a name the graph
-   cannot resolve is not searched. The residual class this can strand is a
-   blood relative recorded only as a split-off identity under a name whose
-   default identity is a different person; that residual is accepted under
-   D-07's same-name risk and is surfaced by the completeness report, never
-   resolved by a guess.
+   cannot resolve is not searched. Two residual classes are accepted under
+   D-07's same-name risk and surfaced by the completeness report, never
+   resolved by a guess. The first is a blood relative recorded only as a
+   split-off identity under a name whose default identity is a different
+   person. The second is an M088 alternate-surname terminal subject: the
+   identity index is write-once under a person's primary surname, so an
+   alternate `(given, geb./verh. surname)` enqueue resolves to no Person and
+   the pop-time gate refuses and retains it, where the pre-gate queue served
+   the name through the unconnected tier. Under the gate (default), an
+   alternate-surname search therefore no-ops for its alternate unless the
+   alternate surname is itself an in-ring identity's primary name; the
+   rollback `--no-blood-eligibility-gate` restores the pre-gate serving, and
+   the residual is documented in README's flag row rather than guessed
+   around.
 
 ### 3.1 Queue API contract
 
@@ -801,7 +810,20 @@ than a person.
 
 The scope is supplied by the run and computed with `kinship.blood_scope_ids`
 on the replay graph rooted at the export's own recorded subject -- the same
-primitive, and the same D085 memo, that the gate itself reads. This is
+primitive, and the same D085 memo, that the gate itself reads. At the product
+surface the run's own `<base>_scope_summary.json` decides (review required
+change 2): a `gated`/`gated-override` posture makes the harness infer the ring
+over the replay graph through the export's depth-0 subject; a `full` posture
+or a run with no artefact leaves every answer byte-identical to the pre-gate
+harness. This wiring is pinned at the CLI surface by
+`tests/test_review_harness_e2e.py::test_cli_review_harness_inference_reads_the_runs_own_posture`.
+The check is ordered BEFORE the presence checks by design, and the wording
+"in neither the export's persons nor the replay's" in the unanchored row is
+descriptive, not restrictive: an out-of-scope identity can exist in the export
+as a byproduct-recorded, never-searched person, and "out of scope (not
+searched)" stays the true statement about it -- presence would read a
+recorded-but-never-asked question as engine evidence, which is exactly the
+floor-degradation misreading this class exists to prevent. That inference is
 deliberately not the certificate's no-second-derivation rule (section 8.1).
 The certificate describes a past run's counts and must copy them; the recall
 answer is a per-person question asked of the graph the harness is already
@@ -933,12 +955,20 @@ The budget's arithmetic, its over-budget allowance and its policy home in
 person being searched finish, and the gate can only remove candidates, so the
 budget binds later than it did. The fallback's cap of 96 requests is a separate
 explicit bound, measured on the same `session.request_count` delta and checked
-before each further enqueue, so a person already enqueued always finishes and
-the cap can be overshot by at most one person's search; a cap of 0 disables the
+before each further enqueue, so a served admission always finishes and the cap
+can be overshot by at most one person's search; a cap of 0 disables the
 fallback without restoring the ungated traversal. The gate never starts a
 person after exhaustion, and the measured economics -- 467 x 48 = 22,416
 requests against the measured 179,351 -- are a consequence of removing
-candidates, not of a second budget policy. Implemented by sections 7.2 and 10.
+candidates, not of a second budget policy. The section-7.2 premise "a person
+already enqueued always finishes" holds by construction for every candidate
+admitted after the review's required change 1: a candidate the pop-time
+contract cannot serve (an identity with no default-key slot, or an
+out-of-ring pedigree-collapse neighbour) is skipped at admit time (the same
+`queue.would_serve` verdict a pop would reach) and is never counted as a
+search, and an outstanding admission the graph re-scoped past after admission
+is abandoned with a name-free line rather than wedging the sweep on it.
+Implemented by sections 7.2 and 10.
 
 ### 11.5 INV-05 -- no real personal data in tracked files preserved
 
@@ -983,6 +1013,11 @@ named below is a named obligation in section 13.
 | an explicit out-of-scope search subject is silently skipped instead of refused | the run completes, the requested person is never searched, and no error or artefact records the drop | `tests/test_crawl_eligibility_gate.py::test_out_of_scope_explicit_subject_fails_before_any_request` | none directly; the consequence is a silently discarded operator instruction |
 | the override admits the subject but re-enqueues its relatives | a terminal direct search grows a search frontier | `tests/test_crawl_eligibility_gate.py::test_allow_out_of_scope_subject_runs_a_terminal_direct_search` | INV-03's terminal-subject contract |
 | the flag is not threaded from the CLI to the config | the rollback option has no effect on the run's gate state | `tests/test_cli.py::test_no_blood_eligibility_gate_flag_rolls_back` | none directly; the consequence is an unreachable rollback |
+| the fallback enqueues an unservable candidate and wedges the sweep on it (a second wife recorded only as a split identity, or an out-of-ring pedigree-collapse neighbour) | every later `step()` early-returns; the artefact counts a search that never happened | `tests/test_ambiguity_fallback.py::test_fallback_skips_a_split_identity_spouse_and_continues` and `tests/test_ambiguity_fallback.py::test_fallback_skips_a_default_key_collision_neighbour` | none directly; the consequence is a stalled sweep and a lying artefact (review required change 1) |
+| the artefact's `fallback_searches` counts an admission whose search never ran (an outstanding admission abandoned mid-sweep) | `fallback_searches` exceeds the actually-searched fallback people | `tests/test_ambiguity_fallback.py::test_fallback_skips_a_split_identity_spouse_and_continues` | none directly; the consequence is counts about work not done (review required change 1) |
+| a M088 alternate-surname terminal subject is searched under the gate | the alternate name (whose index slot is write-once under the primary surname) resolves to no Person and is served anyway | `tests/test_crawl_alternate_surname_e2e.py::test_gate_refuses_and_retains_the_alternate_surname_enqueue` | none directly; the accepted residual of review required change 4, documented in SPEC section 3 and README's flag row |
+| a refused name is recorded only when a serving walk happens to reach it (scan-order-sensitive artefact) | identical logical runs persist `excluded_candidates` 0 vs 1 | `tests/test_search_order.py::test_gate_records_refusals_beyond_the_last_eligible_entry` | none directly; the consequence is a non-deterministic measurement (review required change 5) |
+| the sticky refusal contract is dropped by an admission (names un-recorded on later admission) | the artefact undercounts vs SPEC section 3.3's "refused at least once" | `tests/test_search_order.py::test_gate_retains_an_ineligible_entry_for_a_later_version` | none directly; the consequence is a contract/artefact contradiction (review required change 5) |
 
 ## 13. Phase-2 test obligations
 
@@ -1000,7 +1035,8 @@ files so a failing behaviour names the design it violates.
   never returned by `popleft`, while an in-scope entry beside it is.
 - `test_gate_retains_an_ineligible_entry_for_a_later_version` — the refused
   entry is still present in `__len__` and is served once the graph version
-  changes to admit it.
+  changes to admit it, and the sticky set remembers the refusal (section
+  3.3; review required change 5).
 - `test_gate_applies_under_all_three_strategies` — parametrized over
   `ancestors-first`, `direct-first` and `bfs`; the gate admits and refuses the
   same population under each.
@@ -1009,7 +1045,12 @@ files so a failing behaviour names the design it violates.
 - `test_tier_order_stays_the_five_labels` — `TIER_ORDER` is exactly
   `("self", "ancestor", "descendant", "collateral", "unconnected")`.
 - `test_excluded_names_accumulates_distinct_names` — a repeatedly refused name
-  is recorded once, and an admitted entry's name is not recorded at all.
+  is recorded once, unconditionally, on the pass that serves a later entry
+  (SPEC section 3.3's sticky set; review required change 5).
+- `test_gate_records_refusals_beyond_the_last_eligible_entry` — a refused
+  name enqueued after the last eligible entry is recorded on the first
+  walk, so the artefact never depends on how deep the serving walk reached
+  (review required change 5).
 - `test_popleft_raises_index_error_when_only_ineligible_remains` —
   `popleft` raises exactly when `__bool__` is false.
 
@@ -1075,6 +1116,16 @@ files so a failing behaviour names the design it violates.
   the ancestor and their parents are admitted, and nothing beyond them.
 - `test_fallback_respects_the_request_cap` — enqueues stop at the
   `session.request_count` delta bound, and an already-enqueued person finishes.
+- `test_fallback_skips_a_split_identity_spouse_and_continues` — a neighbour the
+  pop contract cannot serve (a split-off second wife with no default-key
+  slot) is skipped at admit time without an enqueue, the sweep continues to
+  her servable parents, and the artefact counts only the served searches
+  (review required change 1, class (a)).
+- `test_fallback_skips_a_default_key_collision_neighbour` — the collision
+  form: the neighbour's default key resolves to a DIFFERENT write-once slot
+  holder, so the candidate is skipped rather than enqueued to search the
+  wrong person; the sweep continues (review required change 1, class (a) as
+  a collision).
 - `test_fallback_is_idempotent_per_ancestor` — a second iteration admits no
   duplicate.
 - `test_fallback_records_provenance_counts` — `fallback_searches` and
@@ -1083,6 +1134,14 @@ files so a failing behaviour names the design it violates.
   comparison change follows a fallback search.
 - `test_ungated_run_never_enqueues_a_fallback_subject` — the rollback leaves the
   scheduler inert.
+
+`tests/test_crawl_alternate_surname_e2e.py`:
+
+- `test_gate_refuses_and_retains_the_alternate_surname_enqueue` — under the
+  default-on gate the M088 alternate-surname terminal subject resolves to no
+  Person, is refused and retained, is counted in `excluded_candidates`, and
+  the rollback restores the pre-gate serving (review required change 4's
+  accepted residual, documented in section 3 and README's flag row).
 
 `tests/test_scope_summary.py`:
 

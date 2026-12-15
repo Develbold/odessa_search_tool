@@ -77,10 +77,12 @@ class SearchQueue:
         self._strategy = strategy
         self._resolve = resolve
         self._eligible = eligible
-        # Names refused by the gate, recorded once each.  Retention is the
-        # point: the entry itself stays queued (D-03), only its slot is
-        # refused, and a name admitted later is removed again so the final
-        # set counts only names still excluded at the end of the crawl.
+        # Names refused by the gate at least once (SPEC section 2.2: the
+        # set is sticky).  Retention is the point: the entry itself stays
+        # queued (D-03), only its slot is refused, and admission never
+        # un-records a past refusal -- the artefact's excluded_candidates
+        # counts every name the gate refused during the run, whatever the
+        # entries' final fate.
         self.excluded_names: set[tuple[str, str]] = set()
         # D085 per-version resolve memo: an instance dict whose lifetime is
         # the queue's (same pattern as crawl.py's document_texts and
@@ -123,28 +125,53 @@ class SearchQueue:
             chosen = self._service_order()[0]
             self._arrival.remove(chosen)
             return chosen
-        # Gated: walk service order (arrival order under bfs) and serve the
-        # first admitted entry.  Refused entries stay in _arrival untouched;
-        # only their names are recorded.  Removing the admitted entry from
-        # the middle is required under bfs so an ineligible head is skipped
-        # without being dropped.
+        # Gated: walk the WHOLE service order once, recording every refused
+        # name so the artefact is deterministic in arrival order (a refused
+        # entry after the last eligible one is recorded on the same terms
+        # as one scanned earlier), then serve the first admitted entry.
+        # Refused entries stay in _arrival untouched; their names are only
+        # ever added, never discarded (sticky).
         service_order = (
             self._arrival
             if self._strategy == "bfs"
             else self._service_order()
         )
+        chosen = None
         for entry in service_order:
             given, surname, _ = entry
             person_id = self._resolve_person_id(entry)
-            if self._eligible(given, surname, person_id):
-                self.excluded_names.discard((given, surname))
-                self._arrival.remove(entry)
-                return entry
+            if chosen is None and self._eligible(given, surname, person_id):
+                chosen = entry
+                continue
             self.excluded_names.add((given, surname))
-        raise IndexError("no eligible entry in SearchQueue")
+        if chosen is None:
+            raise IndexError("no eligible entry in SearchQueue")
+        # Removing the admitted entry from the middle is required under bfs
+        # so an ineligible head is skipped without being dropped.
+        self._arrival.remove(chosen)
+        return chosen
 
     def __len__(self) -> int:
         return len(self._arrival)
+
+    def record_pending_refusals(self) -> None:
+        """Record every pending entry's name the gate currently refuses.
+
+        Read-only over ``_arrival``; names are only ever added (sticky).
+        Called once at the crawl's loop exit, because a crawl that ends
+        through ``__bool__`` (an all-refused tail) or a budget break never
+        calls ``popleft`` again, and ``popleft``'s whole-order scan would
+        otherwise leave pending refused names unrecorded -- the artefact's
+        ``excluded_candidates`` would then depend on how deep the last
+        serving walk reached (review required change 5's scan-order
+        sensitivity).  Deterministic at loop exit: one whole-order pass.
+        """
+        if self._eligible is None:
+            return
+        for entry in self._arrival:
+            given, surname, _ = entry
+            if not self._eligible(given, surname, self._resolve_person_id(entry)):
+                self.excluded_names.add((given, surname))
 
     def __bool__(self) -> bool:
         if self._eligible is None:
@@ -158,7 +185,10 @@ class SearchQueue:
         return False
 
     def __iter__(self):
-        """Yield entries in service order (the order popleft would return them)."""
+        """Yield all pending entries in service order (the order ``popleft``
+        walks): under the gate the refused entries stay queued and a pop
+        serves the first eligible one, so eligibility, not membership, decides
+        what a pop returns."""
         if self._strategy == "bfs":
             yield from self._arrival
             return
@@ -188,6 +218,29 @@ class SearchQueue:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def would_serve(self, entry: tuple[str, str, int]) -> str | None:
+        """The person id a pop of *entry* would resolve to and serve, or
+        ``None`` when the pop-time contract cannot serve it: the name does
+        not resolve, or the gate would refuse the resolved person.
+
+        Same resolution memo (and the same memo-discard rule) as
+        ``popleft``; records nothing, pops nothing, mutates nothing --
+        read-only.  Public surface for callers that must enqueue only
+        entries the pop can actually serve (M093 ambiguity fallback: a
+        candidate whose identity has no default-key slot, or an
+        out-of-ring neighbour, would otherwise be enqueued and then
+        refused at every pop, wedging the sweep that waits for it).
+        Gate-off, every resolving entry is servable, so the answer is the
+        plain resolution.
+        """
+        if self._eligible is None:
+            return self._resolve_person_id(entry)
+        given, surname, _ = entry
+        person_id = self._resolve_person_id(entry)
+        if person_id is None or not self._eligible(given, surname, person_id):
+            return None
+        return person_id
 
     def _resolve_person_id(self, entry: tuple[str, str, int]) -> str | None:
         """Resolve an entry's (given, surname) to a person_id through the

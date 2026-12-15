@@ -31,10 +31,11 @@ gsd headless status
 #    (see the gsd-orchestrator skill's references/answer-injection.md).
 ```
 
-The detailed design contract already exists as committed plans under
-`.planning/phases/01-eligibility-design-contract/` (01-01..01-03-PLAN.md +
-01-CONTEXT.md). They are the reference for the Phase 1 deliverables; this
-file is the entry point.
+The detailed design contract is this tree's committed SPEC:
+`docs/blood_scope_design_contract/01-SPEC.md` (with
+`01-BOUNDARY-DRAFTS.md` beside it and the offline tracer
+`tests/test_blood_scope_contract.py` machine-verifying it). They are the
+reference for the Phase 1 deliverables; this file is the entry point.
 
 ## What
 
@@ -251,9 +252,9 @@ appear in exactly one implemented plan's coverage.
 - `README.md` — "Replay-cache verification" and "The response cache".
 - `docs/open_tasks.md` §114.1 — the measured record and closure finding.
 - `scripts/measure_blood_scope.py` + `tests/test_measure_blood_scope.py`.
-- `.planning/phases/01-eligibility-design-contract/` — the committed detailed
-  plan set (01-CONTEXT.md carries D-01..D-07; the three plans carry the
-  verified design details and test obligations).
+- `docs/blood_scope_design_contract/01-SPEC.md` (+ `01-BOUNDARY-DRAFTS.md`,
+  `tests/test_blood_scope_contract.py`) — the committed design contract
+  (D-01..D-07, the acceptance oracle, and the named test obligations).
 
 ## Out of Scope
 

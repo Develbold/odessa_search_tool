@@ -61,12 +61,10 @@ from pathlib import Path
 
 import pytest
 
-from odessa_tool import cli, crawl, extraction, registers, review_replay, review_harness as rh
-from odessa_tool import review_verdicts
-from odessa_tool import sanity
+from odessa_tool import cli, crawl, extraction, registers, review_replay, review_verdicts, sanity
+from odessa_tool import review_harness as rh
 from odessa_tool.graph import _composite_identity_suffix
 from odessa_tool.models import DeathContext, SearchHit
-from odessa_tool.review_export import _document_filename
 from odessa_tool.review_verdicts import VerdictStore
 
 _FGS_URL = "https://example.invalid/fgs_doc.txt"
@@ -170,13 +168,21 @@ def exported(monkeypatch, tmp_path: Path) -> types.SimpleNamespace:
     it, like review-serve), so a real harness invocation runs with no
     file handler -- the in-process leftover would otherwise capture the
     replay's register-refusal DEBUG lines into the CLI's log file and
-    muddy the annotation-only proof."""
+    muddy the annotation-only proof.
+
+    The crawl runs with ``--no-blood-eligibility-gate``: this battery pins
+    the pre-gate (M004-era) recall answers, and the M093 gate is default-on,
+    so an ungated run is the battery's own contract -- the scope artefact it
+    writes then records the ``full`` posture, and the harness's run-summary
+    inference stays out of the way (``_full posture -> None``).
+    """
     import logging
 
     _stub_transport(monkeypatch)
     assert cli.main([
         "--given", "Wilhelm", "--surname", "Gruneberg",
         "--contact", "test@example.invalid",
+        "--no-blood-eligibility-gate",
         "--output-dir", str(tmp_path), "--yes",
     ]) == 0
     odessa_logger = logging.getLogger("odessa")
@@ -332,7 +338,7 @@ def test_counts_summary_line_comes_first_and_json_is_comment_free(exported):
     assert first_line == (
         "review harness: 5 incorrect verdict(s): 5 still-wrong, 0 fixed, 0 unreplayable; "
         "3 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s); "
-        "0 recall report(s): 0 still-missing, 0 now-found "
+        "0 recall report(s): 0 still-missing, 0 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     # Per-case lines follow, keyed by name-free fact ids, and carry the
@@ -406,7 +412,7 @@ def test_refinement_flips_exactly_one_verdict_to_fixed(exported, monkeypatch):
     assert report.counts["still_wrong"] == 4
     assert report.counts["fixed"] == 1
     assert report.counts["correct"] == 3
-    for fact_id, comment in incorrect_ids.items():
+    for fact_id, _comment in incorrect_ids.items():
         if fact_id == target:
             continue
         assert _case_by_fact_id(report, fact_id).status == rh.STATUS_STILL_DERIVED
@@ -1353,7 +1359,7 @@ def test_counts_summary_line_names_the_warning_measurement(judged):
     assert first_line == (
         "review harness: 2 incorrect verdict(s): 2 still-wrong, 0 fixed, "
         "0 unreplayable; 0 correct verdict(s): 0 no-longer-derived; "
-        "0 unknown fact id(s); 0 recall report(s): 0 still-missing, 0 now-found "
+        "0 unknown fact id(s); 0 recall report(s): 0 still-missing, 0 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     sheet_line = next(
@@ -1575,6 +1581,7 @@ def test_class1_d050a_demo_wrong_relative_routes_to_split_identity(
     correctness is proven by the visit_conflict note being present after the
     fix and by the zero-regression property on the correct spouse edge."""
     import logging
+
     from odessa_tool import graph as _graph
 
     _URL_C = "https://example.invalid/cls1_correct.txt"
@@ -1693,6 +1700,7 @@ def test_class3_plurality_demo_majority_value_fixed_over_keep_first(
     to '1896' and by the zero-regression direction on the correct birth-place.
     Pool names only (INV-05): Karl/Fischer, pool-legal given names."""
     import logging
+
     from odessa_tool import graph as _graph
 
     _D1 = "https://example.invalid/cls3_doc1.txt"
@@ -2523,7 +2531,6 @@ def test_truncation_gate_blocks_lift_claims_but_reproduced_rejections_still_repo
     derived from readable stored text; no gate applies to it)."""
     cut_url = "https://example.invalid/warn_e_cut.txt"
     cut_text = "husband:   Gruneberg       Wilhelm          15 Dec 1895\n"
-    sheet_text = _WARN_SHEET_TEXT  # reproduces the Gustav->Wilhelm sheet rejection
     wid_sheet = "warn/P1/" + hashlib.sha1(
         ("P1\x00Not linked as parent-child to Gustav Gruneberg: parent/child birth-year gap "
          "of 85y exceeds the plausible maximum (75y) (pattern "
@@ -3475,7 +3482,7 @@ def test_recall_counts_semantics_pin_and_summary_line(exported):
     assert first_line == (
         "review harness: 1 incorrect verdict(s): 1 still-wrong, 0 fixed, "
         "2 unreplayable; 1 correct verdict(s): 0 no-longer-derived; "
-        "1 unknown fact id(s); 5 recall report(s): 2 still-missing, 1 now-found "
+        "1 unknown fact id(s); 5 recall report(s): 2 still-missing, 1 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     # The JSON stays comment-free and name-free (recall ids are content

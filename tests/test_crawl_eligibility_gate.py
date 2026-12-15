@@ -251,8 +251,15 @@ def test_gated_crawl_searches_only_the_scope_ring(monkeypatch, tmp_path):
 
     summary = _scope_summary(tmp_path, config)
     assert summary["gate_scope"] == "gated"
-    assert summary["excluded_candidates"] == 1, (
-        "Emil was refused at least once and his name is the one excluded candidate"
+    # SPEC section 3.3: the accumulator is sticky and whole-order-scanned,
+    # so the count is the deterministic number of distinct names the gate
+    # refused at least once.  In this fixture that includes the ten
+    # ring names whose queue entries were transiently unresolvable (or
+    # out-of-ring) in an earlier graph version, plus Emil -- the artefact
+    # no longer depends on how far a serving walk happened to reach.
+    assert summary["excluded_candidates"] == 11, (
+        "deterministic sticky count: every name refused at least once, "
+        "regardless of arrival order or later re-scoping"
     )
     assert summary["blood"] + summary["affinal"] + summary["in_law_parents"] == summary["total"]
 
@@ -286,7 +293,7 @@ def test_late_discovered_blood_relative_reshapes_the_ring(monkeypatch, tmp_path)
         """Real SearchQueue, snapshotting the pending set before each pop."""
 
         def popleft(self):
-            pending = set(self._arrival)  # noqa: SLF001 -- test instrumentation
+            pending = set(self._arrival)
             snapshot = {
                 "pending_before": {(g, s) for g, s, _ in pending},
                 "entry": None,
