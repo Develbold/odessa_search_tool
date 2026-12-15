@@ -311,6 +311,105 @@ def kinship_of(graph: "PersonGraph", root_id: str) -> dict[str, Kinship]:
     return result
 
 
+# Per-graph memo for the blood-affinal eligibility ring (M093/S02). The
+# entry is the triple ``(key, frozenset, counts)`` and the key is
+# ``(root_id, topology_version, identity_version)`` -- the same two D085
+# counters ``_MEMO`` keys on, no third. One entry serves both public views
+# (``blood_scope_ids`` and ``blood_scope_counts``) so the gate's decisions and
+# the scope artefact's arithmetic cannot be read from different populations,
+# exactly like ``_MEMO``/``_CONNECTION_MEMO`` above.
+_SCOPE_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _compute_scope(
+    graph: "PersonGraph", root_id: str,
+) -> tuple[frozenset[str], tuple[int, int, int, int]]:
+    """The ring and its component counts, computed from the live graph.
+
+    The ring is blood (``degree is not None``, including the origin at degree
+    0) plus affinal (``Kinship.affinal``) plus the parents of each affinal
+    person who are neither blood nor affinal. The blood/affinal clauses
+    delegate to :func:`kinship_of`; the in-law-parent clause reads recorded
+    parent-child edges through ``graph.parents_of``, never
+    ``graph.families(min_confidence=...)``, so the ring is edge-complete and
+    independent of the export threshold (SPEC section 2).
+
+    A ``root_id`` that is not in the graph degenerates to ``{root_id}``,
+    mirroring :func:`gedcom_blood_relatives_ids`; the root counts as the
+    single blood member so the components still sum to ``total``.
+    """
+    kinship_map = kinship_of(graph, root_id)
+    if root_id not in kinship_map:
+        # The classification is built over every Person, so an absent root is
+        # exactly the root-less map case.
+        ring = frozenset({root_id})
+        return ring, (1, 0, 0, 1)
+    blood = {
+        person_id
+        for person_id, kinship in kinship_map.items()
+        if kinship.degree is not None
+    }
+    affinal = {
+        person_id
+        for person_id, kinship in kinship_map.items()
+        if kinship.affinal
+    }
+    in_law_parents: set[str] = set()
+    for person_id in affinal:
+        for parent_id in graph.parents_of(person_id):
+            if parent_id in blood or parent_id in affinal:
+                continue
+            in_law_parents.add(parent_id)
+    ring = frozenset(blood | affinal | in_law_parents)
+    return ring, (len(blood), len(affinal), len(in_law_parents), len(ring))
+
+
+def _scope_entry(
+    graph: "PersonGraph", root_id: str,
+) -> tuple[frozenset[str], tuple[int, int, int, int]]:
+    """One memo entry serves both public views (SPEC 5.1)."""
+    key = (root_id, graph.topology_version, graph.identity_version)
+    cached = _SCOPE_MEMO.get(graph)
+    if cached is not None and cached[0] == key:
+        return cached[1], cached[2]
+    ring, counts = _compute_scope(graph, root_id)
+    _SCOPE_MEMO[graph] = (key, ring, counts)
+    return ring, counts
+
+
+def blood_scope_ids(graph: "PersonGraph", root_id: str) -> frozenset[str]:
+    """The traversal-eligibility ring: every person the gate may search.
+
+    Blood relatives (including the origin), affinal spouses of blood
+    relatives and the recorded parents of those spouses -- the three
+    disjoint components of SPEC section 2. The result is the memoized
+    ``frozenset``; callers must treat it as read-only.
+
+    Purely read-only: no Person, edge or version counter is touched. The
+    memo is keyed on ``(root_id, topology_version, identity_version)``, so a
+    new Person or any recorded-edge change invalidates it and the next call
+    recomputes. A ``root_id`` absent from the graph degenerates to
+    ``{root_id}``. One call is a dictionary lookup plus a tuple compare, so a
+    per-pop membership test stays constant time.
+    """
+    ring, _counts = _scope_entry(graph, root_id)
+    return ring
+
+
+def blood_scope_counts(
+    graph: "PersonGraph", root_id: str,
+) -> tuple[int, int, int, int]:
+    """``(blood, affinal, in_law_parents, total)`` for the ring of
+    :func:`blood_scope_ids`, served from the same memo entry.
+
+    ``total`` is always ``len(blood_scope_ids(graph, root_id))`` and the
+    three components always sum to it, so the scope artefact's arithmetic and
+    the gate's decisions cannot disagree (SPEC 5.1). Read-only.
+    """
+    _ring, counts = _scope_entry(graph, root_id)
+    return counts
+
+
 # Connection categories. Every string below is part of the GEDCOM/export
 # contract (M052/S02), so they are pinned exactly.
 CONNECTION_SIBLING = "sibling-connected"
