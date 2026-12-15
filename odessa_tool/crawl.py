@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import weakref
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -6478,6 +6479,284 @@ def record_out_of_scope_byproducts(
     return noted
 
 
+# M093/S02/T06 (SCOPE-04, SPEC section 7.1): per-graph memo for the ambiguity
+# fallback's trigger scan.  The entry is ``(key, frozenset)`` and the key is
+# ``(root_id, topology_version, identity_version)`` -- the same two D085
+# counters the kinship memos key on, no third.  The trigger is the graph's
+# own identity-split class, which can only change when a Person is created or
+# an edge is recorded, so an iteration with no counter change costs one
+# dictionary lookup plus a tuple compare.  Weak-keyed like kinship._MEMO: a
+# finished crawl's graph (and this entry) can be collected.
+_FALLBACK_TRIGGER_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def ambiguity_fallback_ancestors(
+    graph: PersonGraph,
+    root_id: str,
+    variant_table: VariantTable,
+    logger: logging.Logger | None = None,
+) -> frozenset[str]:
+    """The direct ancestors the ambiguity fallback must compensate for.
+
+    A *flagged ancestor* is a Person for whom all of the following hold
+    (SPEC section 7.1):
+
+    * its ``Kinship`` entry has ``degree is not None`` and ``degree > 0`` --
+      a blood relative, with the degree test excluding the origin itself
+      (degree 0) and every affinal person (degree None);
+    * ``up_person == 0`` -- the direct-ancestor ladder of parent, grandparent
+      and great-grandparent (the person IS the chosen common ancestor);
+    * the graph records the existing identity-split class for the name:
+      ``identity_variants(given, surname, variant_table)`` is non-empty or
+      ``_is_split_identity(person_id)`` is true.
+
+    The trigger is never a name-similarity test: it reads the split/conflict
+    classification the identity guards already maintain, so INV-02's
+    exact-comparison rule is not loosened by the fallback's existence (the
+    ledger's ``identity-conflict``/``ambiguous-identity`` reason codes name
+    the same class at the candidate seam; they are the provenance vocabulary,
+    not a second detector).
+
+    Purely read-only, and version-memoized (see
+    ``_FALLBACK_TRIGGER_MEMO``) so the per-iteration step is free on an
+    iteration where the graph did not change.
+
+    A trigger scan that raises is a diagnostic failure, never a crawl failure:
+    the fallback is an opportunistic compensation for the gate's same-name
+    blindness, so the run continues without it and one WARNING names the
+    exception type (the same contract the post-crawl diagnostic passes use).
+    The empty answer is memoized for that graph version too, so a broken scan
+    costs one walk and one WARNING rather than one per iteration.
+    """
+    key = (root_id, graph.topology_version, graph.identity_version)
+    cached = _FALLBACK_TRIGGER_MEMO.get(graph)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    try:
+        kinship_map = kinship_of(graph, root_id)
+        flagged: set[str] = set()
+        for person_id, entry in kinship_map.items():
+            if entry.degree is None or entry.degree == 0 or entry.up_person != 0:
+                continue
+            person = graph.get_person(person_id)
+            if graph.identity_variants(
+                person.primary_given, person.primary_surname, variant_table,
+            ):
+                flagged.add(person_id)
+                continue
+            if graph._is_split_identity(person_id):  # noqa: SLF001 -- the graph's own class
+                flagged.add(person_id)
+    except Exception as exc:  # noqa: BLE001 -- diagnostic only, never fatal
+        _FALLBACK_TRIGGER_MEMO[graph] = (key, frozenset())
+        # Deliberately does not name a person or a field: the exception type is
+        # the whole diagnostic, the same counts-only discipline as the other
+        # pass warnings.
+        (logger or logging.getLogger(__name__)).warning(
+            "Ambiguity fallback trigger scan failed (%s); continuing without "
+            "the fallback for this graph version.",
+            type(exc).__name__,
+        )
+        return frozenset()
+    result = frozenset(flagged)
+    _FALLBACK_TRIGGER_MEMO[graph] = (key, result)
+    return result
+
+
+class _AmbiguityFallbackScheduler:
+    """Bounded one-hop affinal sweep for same-name-ambiguous ancestors.
+
+    The gate is name-blind at the search layer, so a blood ancestor whose name
+    collides with another identity can go under-searched.  D-07 accepts the
+    INV-02 same-name risk and bounds the compensation (SPEC section 7): for
+    each flagged ancestor (``ambiguity_fallback_ancestors``) the scheduler
+    admits that ancestor's ``spouses_of`` neighbourhood and, for each of those
+    spouses, their ``parents_of`` -- one hop, then it stops -- as *terminal
+    direct search subjects* at ``config.max_tree_search_depth``.  The terminal
+    contract carries over unchanged from recall seeds and explicit subjects:
+    each admitted person is searched for their own facts, their relatives are
+    recorded at the next depth and never re-enqueued.
+
+    Hard bound: the delta of ``session.request_count`` since the first
+    fallback enqueue, checked before each further admission, against
+    ``config.ambiguity_fallback_max_requests``.  An already-admitted person
+    always finishes, so INV-04's soft-budget policy still wins and the cap can
+    be overshot by at most one person's search.  ``0`` disables the fallback
+    (a distinct rollback from ``--no-blood-eligibility-gate``: it does not
+    restore the ungated traversal).
+
+    The sweep searches names only.  It never merges identities, never loosens
+    the exact-comparison rule and never turns a withheld edge into a linked
+    one; its only effect is bounded search slots for people already connected
+    to a flagged ancestor through recorded spouse and parent edges.
+
+    Admission is idempotent per ancestor (``_admitted_ancestors``, a
+    crawl-local set), so repeated iterations do not re-enqueue the same
+    neighbourhood.  ``enqueued`` is the scheduler's own count -- the scope
+    artefact's ``fallback_searches`` key (counts only, INV-05).
+    """
+
+    def __init__(
+        self,
+        *,
+        config: CrawlConfig,
+        session: PoliteSession,
+        graph: PersonGraph,
+        root_id: str,
+        variant_table: VariantTable,
+        queue: SearchQueue,
+        terminal_subject_identities: set[tuple[str, str]],
+        visited_identities: set[tuple[str, str]],
+        logger: logging.Logger,
+    ) -> None:
+        self._config = config
+        self._session = session
+        self._graph = graph
+        self._root_id = root_id
+        self._variant_table = variant_table
+        self._queue = queue
+        self._terminal_subject_identities = terminal_subject_identities
+        self._visited_identities = visited_identities
+        self._logger = logger
+        # The request counter at the first admitted person: the cap is a
+        # delta from here, so the baseline is the run's own fallback start.  A
+        # search started before the fallback can never consume the cap.
+        self._baseline: int | None = None
+        self._admitted_ancestors: set[str] = set()
+        self._admitted_identities: set[tuple[str, str]] = set()
+        # The not-yet-admitted candidates of every flagged ancestor, in the
+        # sweep's one-hop order.  Carried across iterations because admission
+        # is one person per iteration (see ``step``).
+        self._pending: list[str] = []
+        # The identity admitted and not yet served.  Nothing further is
+        # admitted while it is outstanding: the cap reads a request delta, so
+        # one outstanding admission is what bounds the overshoot to at most
+        # one person's search (SPEC section 7.2).
+        self._outstanding: tuple[str, str] | None = None
+        self._stopped = False
+        self.enqueued = 0
+
+    def step(self) -> int:
+        """Run one per-iteration pass; return the cumulative admitted count.
+
+        Each pass admits at most *one* further fallback person, and nothing at
+        all while the previous admission has not been served.  That is what
+        makes the request cap measurable: the delta of
+        ``session.request_count`` since the first admission can only advance
+        once that person's own search has run, so a cap of two people at the
+        measured 48 POSTs per person stops the sweep after two -- the cap can
+        be overshot by at most one person's search (SPEC section 7.2).  An
+        admission skipped because the person is already searched or already a
+        terminal subject costs no request, so the pass continues to the next
+        candidate instead of wasting an iteration.
+        """
+        cap = self._config.ambiguity_fallback_max_requests
+        if cap <= 0 or self._stopped:
+            # ``0`` disables the fallback.  Inert, not a slower path; and a
+            # sweep the cap already stopped never restarts.
+            return self.enqueued
+        if self._outstanding is not None:
+            if self._outstanding not in self._visited_identities:
+                # The last admitted person has not been served yet, so the
+                # request counter has not moved on their account: admitting
+                # another now would let the sweep overshoot the cap by more
+                # than one person's search.
+                return self.enqueued
+            self._outstanding = None
+        # Refresh the version-memoized trigger scan and queue each newly
+        # flagged ancestor's one-hop neighbourhood exactly once (idempotent
+        # per ancestor -- a cap cut-off is never retried later).
+        for ancestor_id in sorted(
+            ambiguity_fallback_ancestors(
+                self._graph, self._root_id, self._variant_table, self._logger,
+            ),
+            key=lambda pid: int(pid[1:]),
+        ):
+            if ancestor_id in self._admitted_ancestors:
+                continue
+            self._admitted_ancestors.add(ancestor_id)
+            candidates = self._neighbourhood(ancestor_id)
+            self._pending.extend(candidates)
+            self._logger.info(
+                "Ambiguity fallback: a flagged direct ancestor was admitted "
+                "for a one-hop affinal sweep (%d candidate(s) recorded).",
+                len(candidates),
+            )
+        while self._pending:
+            if self._cap_reached(cap):
+                self._stopped = True
+                self._logger.warning(
+                    "Ambiguity fallback: request cap reached (%d requests "
+                    "since the first fallback enqueue); stopping the sweep "
+                    "with %d subject(s) admitted in this run.",
+                    cap,
+                    self.enqueued,
+                )
+                return self.enqueued
+            candidate_id = self._pending.pop(0)
+            if self._admit(candidate_id):
+                # Counts only -- never a person or a name (INV-05).
+                self._logger.info(
+                    "Ambiguity fallback: admitted one terminal direct search "
+                    "subject from a flagged ancestor's one-hop affinal "
+                    "neighbourhood (%d admitted in this run).",
+                    self.enqueued,
+                )
+                return self.enqueued
+        return self.enqueued
+
+    def _neighbourhood(self, ancestor_id: str) -> list[str]:
+        """Spouses of the ancestor, then the parents of each of those
+        spouses -- one hop, deterministic numeric-id order, distinct."""
+        candidates: list[str] = []
+        seen: set[str] = set()
+        for spouse_id in self._graph.spouses_of(ancestor_id):
+            if spouse_id not in seen:
+                seen.add(spouse_id)
+                candidates.append(spouse_id)
+            for parent_id in self._graph.parents_of(spouse_id):
+                if parent_id not in seen:
+                    seen.add(parent_id)
+                    candidates.append(parent_id)
+        return candidates
+
+    def _cap_reached(self, cap: int) -> bool:
+        """Is the request delta at or above the configured bound?
+
+        The first admission always passes (there is no baseline yet), so a
+        person already admitted always finishes: the cap is checked before
+        each *further* admission, exactly as SPEC section 7.2 states.
+        """
+        if self._baseline is None:
+            return False
+        return self._session.request_count - self._baseline >= cap
+
+    def _admit(self, person_id: str) -> bool:
+        """Enqueue one neighbour as a terminal direct subject; True if added."""
+        person = self._graph.get_person(person_id)
+        identity = _person_identity_key(person, self._variant_table)
+        if identity in self._visited_identities:
+            # Already searched (the ancestor's own spouse is normally the
+            # other parent, popped long before the fallback fires).
+            return False
+        if (
+            identity in self._terminal_subject_identities
+            or identity in self._admitted_identities
+        ):
+            # A recall seed / explicit subject / earlier fallback admission.
+            return False
+        self._queue.append(
+            (person.primary_given, person.primary_surname,
+             self._config.max_tree_search_depth)
+        )
+        self._terminal_subject_identities.add(identity)
+        self._admitted_identities.add(identity)
+        self._outstanding = identity
+        self.enqueued += 1
+        if self._baseline is None:
+            self._baseline = self._session.request_count
+        return True
+
+
 def run_crawl(
     config: CrawlConfig,
     logger: logging.Logger,
@@ -6768,6 +7047,29 @@ def run_crawl(
             len(explicit_subjects), len(config.search_subjects) - len(explicit_subjects),
         )
 
+    # M093/S02/T06 (SCOPE-04, SPEC section 7): the bounded one-hop affinal
+    # ambiguity fallback.  Created after every other seeding path so the
+    # scheduler's own admission dedup sees this run's recall seeds and
+    # explicit subjects as already-terminal identities.  Only under the gate:
+    # it exists to compensate for the gate's same-name blindness, so with the
+    # rollback flag set it never runs and the ungated traversal is the
+    # pre-gate traversal exactly.  ``None`` under the rollback, so the
+    # per-iteration step below is skipped rather than consulting a dead
+    # scheduler.
+    fallback: _AmbiguityFallbackScheduler | None = None
+    if config.blood_eligibility_gate:
+        fallback = _AmbiguityFallbackScheduler(
+            config=config,
+            session=session,
+            graph=graph,
+            root_id=root_person.id,
+            variant_table=variant_table,
+            queue=queue,
+            terminal_subject_identities=terminal_subject_identities,
+            visited_identities=visited_identities,
+            logger=logger,
+        )
+
     if state is not None:
         state.session = session
         state.graph = graph
@@ -6823,6 +7125,17 @@ def run_crawl(
                 "key can be neither re-resolved nor searched by name).",
                 seeded, skipped_non_matchable,
             )
+
+        # M093/S02/T06 (SCOPE-04, SPEC section 7): the ambiguity fallback is a
+        # per-iteration step -- it reads the graph the last search just
+        # mutated, so an identity split recorded while processing a hit flags
+        # its direct ancestor one iteration later.  Runs before the
+        # queue-emptiness check (like the phase-2 transition) so an iteration
+        # that drained the queue can still be reseeded, and never once the
+        # hard stop is latched.  The trigger scan is version-memoized, so an
+        # iteration with no counter change costs one memo lookup.
+        if fallback is not None and not budget_exhausted:
+            fallback.step()
 
         if not queue or budget_exhausted:
             break
@@ -7375,10 +7688,12 @@ def run_crawl(
     # ``blood_scope_ids`` reads, so the artefact and the gate cannot disagree;
     # ``excluded_candidates`` is the queue's refused-name accumulator at loop
     # exit and is never subtracted from ``total`` (a refused name can still be
-    # admitted by the section-4 ripple).  ``byproduct_notes`` and
-    # ``fallback_searches`` are the later passes' own returned counts -- 0 here
-    # until T05/T06 wire them.  Counts plus one enum only (INV-05).  Same
-    # failure contract as the run summary: one WARNING, never a failed crawl.
+    # admitted by the section-4 ripple).  ``byproduct_notes`` is the byproduct
+    # pass's own returned count and ``fallback_searches`` the ambiguity
+    # scheduler's admitted-person count (0 under the rollback, where the
+    # scheduler never runs); ``fallback_cap`` is the configured bound.  Counts
+    # plus one enum only (INV-05).  Same failure contract as the run summary:
+    # one WARNING, never a failed crawl.
     try:
         scope_path = (
             config.output_dir / f"{config.export_base_name}{SCOPE_SUMMARY_SUFFIX}"
@@ -7386,6 +7701,7 @@ def run_crawl(
         ring_blood, ring_affinal, ring_in_law, ring_total = blood_scope_counts(
             graph, root_person.id,
         )
+        fallback_searches = fallback.enqueued if fallback is not None else 0
         scope_summary = write_scope_summary(
             {
                 "gate_scope": gate_scope,
@@ -7395,14 +7711,15 @@ def run_crawl(
                 "total": ring_total,
                 "excluded_candidates": len(queue.excluded_names),
                 "byproduct_notes": byproduct_notes,
-                "fallback_searches": 0,
+                "fallback_searches": fallback_searches,
                 "fallback_cap": config.ambiguity_fallback_max_requests,
             },
             scope_path,
         )
         logger.info(
             "Wrote scope summary: %s (gate_scope %s, %d blood + %d affinal + "
-            "%d in-law = %d in scope, %d excluded candidate name(s), fallback cap %d)",
+            "%d in-law = %d in scope, %d excluded candidate name(s), %d "
+            "byproduct note(s), %d fallback search(es), fallback cap %d)",
             scope_path,
             scope_summary["gate_scope"],
             scope_summary["blood"],
@@ -7410,6 +7727,8 @@ def run_crawl(
             scope_summary["in_law_parents"],
             scope_summary["total"],
             scope_summary["excluded_candidates"],
+            scope_summary["byproduct_notes"],
+            scope_summary["fallback_searches"],
             scope_summary["fallback_cap"],
         )
     except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
