@@ -20,8 +20,9 @@ even where the certificate is unreachable.  ``_assert_certificate`` is the one
 shared checker: the guarded test and the teeth test both call it, so the
 offline battery cannot drift from what the real certificate is held to.
 
-INV-05: the certificate is name-free by construction -- counts, booleans and
-one search-log filename.  ``_assert_certificate`` enforces that shape, so a
+INV-05: the certificate is name-free by construction -- counts, booleans, a
+search-log filename and one posture enum.  ``_assert_certificate`` enforces
+that shape, so a
 producer that starts carrying URLs, contacts, query bodies or person names
 fails here rather than leaking operator data into a tracked test's failure
 output.
@@ -57,12 +58,29 @@ _ALLOWED_FIELDS = frozenset({
     "aborted",
     "misses_served",
     "degraded",
+    # M093/S03: the certificate attests the traversal shape as well as the
+    # request count (design contract 8.1).
+    "gate_scope",
+    "scope_blood",
+    "scope_affinal",
+    "scope_in_law_parents",
+    "scope_total",
 })
 
-# The only two string fields the certificate may carry, and the only shapes
+_SCOPE_COUNT_FIELDS = (
+    "scope_blood", "scope_affinal", "scope_in_law_parents", "scope_total",
+)
+
+# The three postures a run may record about itself. Only the two gated ones
+# satisfy the gated contract: `full` is the rollback's whole marriage-closure
+# traversal, which this milestone deliberately does not ship (contract 8.2).
+_GATE_SCOPE_VALUES = frozenset({"gated", "gated-override", "full"})
+_GATED_GATE_SCOPES = frozenset({"gated", "gated-override"})
+
+# The only three string fields the certificate may carry, and the only shapes
 # they may take: ``on_miss`` is one of two policy names; ``search_log`` is the
-# runner's own ``search_log_<digits>.txt`` filename.  Neither can spell a
-# person, a place, a URL or a contact.
+# runner's own ``search_log_<digits>.txt`` filename; ``gate_scope`` is the
+# recorded posture enum. None can spell a person, a place, a URL or a contact.
 _ON_MISS_VALUES = frozenset({"abort", "empty404"})
 _SEARCH_LOG_RE = re.compile(r"^search_log_[A-Za-z0-9_]+\.txt$")
 
@@ -76,14 +94,41 @@ _CERTIFICATE_SKIP_REASON = (
 )
 
 
+def _green_certificate() -> dict:
+    """An otherwise-green certificate, including the M093/S03 traversal
+    fields. The shape reuses the design's measured ring (467 = 322 + 69 + 76)
+    so the arithmetic branch is exercised with real-looking components."""
+    return {
+        "exit": 0,
+        "cache_hits": 12345,
+        "cache_misses": 0,
+        "misses_recorded": 0,
+        "live_requests": 0,
+        "search_log_live_request_lines": 0,
+        "search_log": "search_log_20261212_120000.txt",
+        "missed_samples": 0,
+        "on_miss": "abort",
+        "aborted": False,
+        "misses_served": 0,
+        "degraded": False,
+        "gate_scope": "gated",
+        "scope_blood": 322,
+        "scope_affinal": 69,
+        "scope_in_law_parents": 76,
+        "scope_total": 467,
+    }
+
+
 def _assert_certificate(report: object) -> None:
     """The zero-miss certificate contract, shared by the guarded test and its
     offline teeth.
 
     Green means: exit 0, no live request was issued (neither by the session
     nor by the crawl's search log), nothing aborted, no cache miss was
-    reached, nothing was recorded for the warmer, and nothing degraded. The
-    report is name-free by shape (see module docstring).
+    reached, nothing was recorded for the warmer, and nothing degraded. It
+    also means the certificate states a gated traversal posture and its four
+    ring counts are non-negative integers satisfying the arithmetic identity.
+    The report is name-free by shape (see module docstring).
     """
     assert isinstance(report, dict), "certificate report must be one JSON object"
 
@@ -94,18 +139,64 @@ def _assert_certificate(report: object) -> None:
         "name-free counts-only contract."
     )
     missing = {"exit", "cache_misses", "misses_recorded", "live_requests",
-               "search_log_live_request_lines", "aborted"} - set(report)
+               "search_log_live_request_lines", "aborted", "gate_scope",
+               *_SCOPE_COUNT_FIELDS} - set(report)
     assert not missing, (
         f"certificate report lost contract field(s) {sorted(missing)}."
     )
 
-    # (a) A green certificate exits 0.
+    # (a) The certificate states its own traversal posture, and only a gated
+    # posture satisfies the gated contract. A gate-off ('full') replay is a
+    # certificate for a traversal this milestone does not ship.
+    gate_scope = report["gate_scope"]
+    assert isinstance(gate_scope, str), (
+        f"gate_scope is {type(gate_scope).__name__}; the certificate states "
+        "its posture as one of gated/gated-override/full."
+    )
+    assert gate_scope in _GATE_SCOPE_VALUES, (
+        f"gate_scope={gate_scope!r} is outside the three-value domain "
+        f"{sorted(_GATE_SCOPE_VALUES)}."
+    )
+    assert gate_scope in _GATED_GATE_SCOPES, (
+        f"gate_scope={gate_scope!r}: a gate-off certificate replays the whole "
+        "marriage-reachable closure, which is not the traversal this milestone "
+        "ships."
+    )
+
+    # (b) The four scope counts are non-negative integers satisfying the ring's
+    # arithmetic identity, and a completed run measured a non-empty ring.
+    for field in _SCOPE_COUNT_FIELDS:
+        value = report[field]
+        assert isinstance(value, int) and not isinstance(value, bool), (
+            f"certificate scope count {field!r} is {type(value).__name__}; "
+            "the ring counts are integers copied from the run's own scope "
+            "artefact."
+        )
+        assert value >= 0, (
+            f"certificate scope count {field!r} is negative ({value})."
+        )
+    assert report["scope_total"] == (
+        report["scope_blood"]
+        + report["scope_affinal"]
+        + report["scope_in_law_parents"]
+    ), (
+        "certificate scope counts do not satisfy scope_total == scope_blood "
+        "+ scope_affinal + scope_in_law_parents: "
+        f"{report['scope_total']} != {report['scope_blood']} + "
+        f"{report['scope_affinal']} + {report['scope_in_law_parents']}."
+    )
+    assert report["scope_total"] > 0, (
+        "certificate reports an empty scope ring; a completed run measured at "
+        "least its subject."
+    )
+
+    # (c) A green certificate exits 0.
     assert report["exit"] == 0, (
         f"certificate replay exited {report['exit']}, not 0: the replay was "
         "not a clean certificate run."
     )
 
-    # (b) Zero live requests, read two independent ways: the sentinel
+    # (d) Zero live requests, read two independent ways: the sentinel
     # session's own counter and the crawl's search log.
     assert report["live_requests"] == 0, (
         f"certificate replay issued {report['live_requests']} live request(s); "
@@ -117,7 +208,7 @@ def _assert_certificate(report: object) -> None:
         "the warm cache does not cover the traversal."
     )
 
-    # (c) No miss was reached, so nothing aborted and nothing was recorded
+    # (e) No miss was reached, so nothing aborted and nothing was recorded
     # for the warmer.
     assert report["aborted"] is False, (
         "certificate replay aborted on a cache miss: the warm cache does not "
@@ -132,7 +223,7 @@ def _assert_certificate(report: object) -> None:
         "the round loop is not converged yet."
     )
 
-    # (d) Producer-side reading must agree with the raw counts.
+    # (f) Producer-side reading must agree with the raw counts.
     if "misses_served" in report:
         assert report["misses_served"] == 0, (
             "certificate served misses despite --on-miss abort: counts "
@@ -144,20 +235,24 @@ def _assert_certificate(report: object) -> None:
             "reached no cache miss."
         )
 
-    # (e) Name-free by shape (INV-05): every value is a count/bool/None, and
-    # the two permitted strings are a policy name and the runner's own log
-    # filename.  This is what forbids a URL, a contact or a person name from
-    # ever entering the certificate.
+    # (g) Name-free by shape (INV-05): every value is a count/bool/None, and
+    # the three permitted strings are two policy names and the posture enum.
+    # This is what forbids a URL, a contact or a person name from ever
+    # entering the certificate.
     for key, value in report.items():
-        if key in {"on_miss", "search_log"}:
+        if key in {"on_miss", "search_log", "gate_scope"}:
             assert isinstance(value, str), f"{key} must be a string"
             if key == "on_miss":
                 assert value in _ON_MISS_VALUES, (
                     f"{key}={value!r} is not a replay miss policy"
                 )
-            else:
+            elif key == "search_log":
                 assert _SEARCH_LOG_RE.match(value), (
                     f"{key}={value!r} is not a search_log_<digits>.txt filename"
+                )
+            else:
+                assert value in _GATE_SCOPE_VALUES, (
+                    f"{key}={value!r} is not a recorded gate posture"
                 )
             continue
         assert value is None or isinstance(value, bool) or isinstance(value, int), (
@@ -173,20 +268,7 @@ def test_certificate_contract_fails_on_every_broken_counter():
     or a producer reading that contradicts the counts must each fail the
     shared checker.  Without this the contract's failure branches would only
     ever execute on the operator machine holding the certificate."""
-    green = {
-        "exit": 0,
-        "cache_hits": 12345,
-        "cache_misses": 0,
-        "misses_recorded": 0,
-        "live_requests": 0,
-        "search_log_live_request_lines": 0,
-        "search_log": "search_log_20261212_120000.txt",
-        "missed_samples": 0,
-        "on_miss": "abort",
-        "aborted": False,
-        "misses_served": 0,
-        "degraded": False,
-    }
+    green = _green_certificate()
     _assert_certificate(dict(green))
 
     for field, bad in [
@@ -198,6 +280,16 @@ def test_certificate_contract_fails_on_every_broken_counter():
         ("misses_recorded", 1),
         ("misses_served", 1),
         ("degraded", True),
+        # M093/S03: a gate-off posture, an unknown posture, a count given as
+        # free text, a broken arithmetic identity, a negative count and an
+        # empty ring must each fail the shared checker.
+        ("gate_scope", "full"),
+        ("gate_scope", "partial"),
+        ("scope_blood", "322"),
+        ("scope_affinal", "69"),
+        ("scope_total", 468),
+        ("scope_blood", -1),
+        ("scope_total", 0),
     ]:
         broken = dict(green)
         broken[field] = bad
@@ -206,7 +298,9 @@ def test_certificate_contract_fails_on_every_broken_counter():
 
     # A dropped contract field is a failure, not an implicit pass.
     for field in ("exit", "cache_misses", "misses_recorded", "live_requests",
-                  "search_log_live_request_lines", "aborted"):
+                  "search_log_live_request_lines", "aborted", "gate_scope",
+                  "scope_blood", "scope_affinal", "scope_in_law_parents",
+                  "scope_total"):
         broken = dict(green)
         del broken[field]
         with pytest.raises(AssertionError):
@@ -232,6 +326,67 @@ def test_certificate_contract_fails_on_every_broken_counter():
 
     with pytest.raises(AssertionError):
         _assert_certificate([green])
+
+
+# ----------------------------------------------------------------------
+# M093/S03: the named contract cases from design contract 13.3. The teeth
+# above already carry each branch; these pin the four named obligations so a
+# rename or a deleted branch names the design statement it broke.
+# ----------------------------------------------------------------------
+
+def test_certificate_reports_the_gate_state():
+    """A green report carries a gated posture (both gated postures satisfy the
+    contract); a gate-off report is rejected."""
+    green = _green_certificate()
+    _assert_certificate(dict(green))
+    for posture in sorted(_GATED_GATE_SCOPES):
+        _assert_certificate({**green, "gate_scope": posture})
+    with pytest.raises(AssertionError):
+        _assert_certificate({**green, "gate_scope": "full"})
+
+
+def test_certificate_scope_counts_are_arithmetic():
+    """The four ring counts are non-negative integers whose components sum to
+    scope_total."""
+    green = _green_certificate()
+    _assert_certificate(dict(green))
+    assert green["scope_total"] == (
+        green["scope_blood"] + green["scope_affinal"]
+        + green["scope_in_law_parents"]
+    )
+    with pytest.raises(AssertionError):
+        _assert_certificate({**green, "scope_total": 468})
+    with pytest.raises(AssertionError):
+        _assert_certificate({**green, "scope_blood": -1})
+    with pytest.raises(AssertionError):
+        _assert_certificate({**green, "scope_affinal": "69"})
+
+
+def test_gate_off_certificate_fails_the_gated_contract():
+    """An otherwise-green report whose gate_scope is `full` fails: a gate-off
+    replay certificates a traversal this milestone does not ship."""
+    gate_off = {**_green_certificate(), "gate_scope": "full"}
+    with pytest.raises(AssertionError) as excinfo:
+        _assert_certificate(gate_off)
+    assert "gate" in str(excinfo.value).lower()
+
+
+def test_certificate_field_set_is_the_pinned_allowlist():
+    """_ALLOWED_FIELDS is the pre-M093 field set plus exactly the five new
+    names, and an unknown field still fails."""
+    pre_m093 = {
+        "exit", "cache_hits", "cache_misses", "misses_recorded",
+        "live_requests", "search_log_live_request_lines", "search_log",
+        "missed_samples", "on_miss", "aborted", "misses_served",
+        "degraded",
+    }
+    assert _ALLOWED_FIELDS == pre_m093 | {
+        "gate_scope", "scope_blood", "scope_affinal",
+        "scope_in_law_parents", "scope_total",
+    }
+    green = _green_certificate()
+    with pytest.raises(AssertionError):
+        _assert_certificate({**green, "subject": "Anna Mustermann"})
 
 
 @pytest.mark.skipif(

@@ -13164,15 +13164,19 @@ search content; the warmer heals GETs identically.
 **Current state.** The operator cache fully covers the r1 and r2 inventories
 (both warm reports exit 0) and does NOT cover the fullmap inventory. The
 certificate attempt of 2026-12-13 15:33 (section-114 posture, budget 5,000)
-aborted honestly 2h02m in (55,222 hits, 1 miss, exit 1;
-`M092_certificate/replay_report.json`; the morning's aborted report is preserved
-as `replay_report.aborted.v0.7.0.json`). A green M092 certificate at this
-posture is economically out of reach for this subject without an operator
-decision. Open, owned alternatives (pick up here): (a) re-pin the operator
-posture smaller (e.g. the section-89 recorded depth-1 posture) and re-measure
-its closure; (b) review the engine's marriage-cascade eligibility expansion as
-an engine finding — the standing corpus's traversal grew 11,794 -> 59,434
-category searches across the release; (c) decide and schedule the
+aborted honestly 2h02m in (55,222 hits, 1 miss, exit 1). Both aborted attempts
+are preserved under the directory as `replay_report.aborted.v0.7.0.json` (the
+morning's) and `replay_report.aborted.pre-m093.json` (the afternoon's, which
+had held the canonical `replay_report.json` path); M093/S03 moved the latter
+aside because the canonical pin is a zero-miss certificate and the pinned
+contract test loud-skips on file absence only, never on a stale report's shape.
+A green M092 certificate at this posture is economically out of reach for
+this subject without an operator decision. Open, owned alternatives (pick up
+here): (a) re-pin the operator posture smaller (e.g. the section-89 recorded
+depth-1 posture) and re-measure its closure; (b) review the engine's
+marriage-cascade eligibility expansion as an engine finding — the standing
+corpus's traversal grew 11,794 -> 59,434 category searches across the release;
+(c) decide and schedule the
 full-inventory warm explicitly against the site-posture question; (d) hold the
 cache at the r1+r2 state and carry the certificate as open work, with
 `--on-miss empty404` replays understood to self-degrade. The scratch exports

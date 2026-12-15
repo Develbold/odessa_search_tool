@@ -45,6 +45,11 @@ same requests -- only the named pass differs -- so a "before" replay with the
 switch and an "after" replay without it isolate that pass's effect without
 depending on the operator export's own engine vintage.
 
+``--no-blood-eligibility-gate`` (M093) forwards the crawl's blood-eligibility
+rollback, so a replay can run the pre-gate traversal shape against a cache
+warmed before the gate existed. It is also the flag the aborted-run report
+reads to state its own posture (section 8.1 of the design contract).
+
 ``--record-misses PATH`` appends one JSON object per cache miss to PATH, with
 the exact payload ``_serve`` received -- ``method``, ``url``, ``params``,
 ``data``. Recording happens under BOTH miss policies: an ``abort`` miss is
@@ -59,8 +64,10 @@ append-only: a miss is never written to the response cache by this runner.
 object (exit code, cache hit/miss counts, ``misses_recorded``, live-request
 counts, the search log's live-request line count, the log's filename, the
 miss sample count, ``misses_served`` and a producer-side ``degraded`` boolean
-that is true exactly when at least one miss was served). It is written on an
-aborted run too, so a consumer never has to scrape stdout;
+that is true exactly when at least one miss was served). It also attests the
+traversal posture: ``gate_scope`` plus the four scope-ring counts, copied from
+the run's own ``<base>_scope_summary.json`` (never re-derived). It is written
+on an aborted run too, so a consumer never has to scrape stdout;
 ``scripts/m064_replay_census.py`` reads it when present and falls back to the
 printed lines otherwise, and ``scripts/m062_emigration_census.py`` refuses a
 report whose ``degraded`` flag contradicts the counts it carries. Write it to
@@ -249,6 +256,11 @@ def _build_cli_argv(args: argparse.Namespace) -> list[str]:
         # default-on and appends the child's own-name queries, which a
         # pre-M085 warm cache does not hold for the same reason.
         argv.append("--no-derive-child-search-subjects")
+    if args.no_blood_eligibility_gate:
+        # M093: the blood-eligibility gate is default-on, so a pre-gate
+        # traversal replay (and the certificate's gate-off posture) needs
+        # the crawl's rollback forwarded unchanged.
+        argv.append("--no-blood-eligibility-gate")
     if args.gedcom_export_all:
         # The acceptance census reads <base>_blood_spouse_parents_closure.ged,
         # which the CLI only writes behind this opt-in. Forwarding the alias
@@ -261,6 +273,7 @@ def _build_cli_argv(args: argparse.Namespace) -> list[str]:
 def _build_report(
     *, rc: int, session: "_CacheOnlyReplaySession | None", live: int,
     log_name: str, on_miss: str, aborted: bool,
+    scope: dict | None = None, gate_off: bool = False,
 ) -> dict:
     """The runner's name-free provenance payload.
 
@@ -282,11 +295,29 @@ def _build_report(
     which is one more than ``misses_served`` (the aborting miss was recorded
     but not answered).
 
+    The five traversal fields are copied from the run's own scope record
+    (``<base>_scope_summary.json``), never re-derived: ``gate_scope`` and the
+    four ``scope_`` counts. ``gate_scope`` is the posture the *run* recorded
+    about itself; when no scope record exists (the run aborted before the
+    artefact was written) the four counts are ``None`` -- never 0, because a
+    zero count is a measurement this run did not make -- and ``gate_scope``
+    falls back to the flag-derived posture: ``full`` when the rollback was
+    passed, ``gated`` otherwise.
+
     Counts and reason strings only -- never a URL, a query body or a person
     name (INV-05).
     """
     misses = session.cache_misses if session is not None else None
     misses_served = 0 if (session is None or aborted) else (misses or 0)
+    if scope is None:
+        gate_scope = "full" if gate_off else "gated"
+        scope_blood = scope_affinal = scope_in_law_parents = scope_total = None
+    else:
+        gate_scope = scope["gate_scope"]
+        scope_blood = scope["blood"]
+        scope_affinal = scope["affinal"]
+        scope_in_law_parents = scope["in_law_parents"]
+        scope_total = scope["total"]
     return {
         "exit": rc,
         "cache_hits": session.cache_hit_count if session is not None else None,
@@ -300,6 +331,11 @@ def _build_report(
         "aborted": aborted,
         "misses_served": misses_served,
         "degraded": bool(misses_served > 0),
+        "gate_scope": gate_scope,
+        "scope_blood": scope_blood,
+        "scope_affinal": scope_affinal,
+        "scope_in_law_parents": scope_in_law_parents,
+        "scope_total": scope_total,
     }
 
 
@@ -308,6 +344,35 @@ def _newest_search_log(output_dir: Path) -> Path:
     if not logs:
         raise SystemExit(f"no search log written under {output_dir} -- the run did not start?")
     return logs[-1]
+
+
+def _newest_scope_record(output_dir: Path) -> dict | None:
+    """The run's own ``<base>_scope_summary.json``, or ``None`` when absent.
+
+    Mirrors ``_newest_search_log``: the crawl writes exactly one scope artefact
+    per completed run, so the newest by modification time is this run's. The
+    record is consumed verbatim -- the certificate copies its ``gate_scope``
+    and four ring counts and never re-derives them (design contract 8.3).
+    """
+    records = sorted(
+        output_dir.glob(f"*{crawl.SCOPE_SUMMARY_SUFFIX}"),
+        key=lambda p: p.stat().st_mtime,
+    )
+    if not records:
+        return None
+    newest = records[-1]
+    try:
+        return json.loads(newest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        # Symmetric with the crawl's non-fatal scope-write contract: a corrupt
+        # or unreadable diagnostic artefact must not cost the whole report.
+        # The filename is not echoed because it carries the subject's name.
+        print(
+            "reexport_cache_only: unreadable scope record "
+            f"({type(exc).__name__}); reporting an unmeasured scope",
+            file=sys.stderr,
+        )
+        return None
 
 
 def _count_live_request_lines(log_path: Path) -> tuple[int, list[str]]:
@@ -380,6 +445,13 @@ def main(argv: list[str] | None = None) -> int:
                              "--no-derive-child-search-subjects rollback, so a replay "
                              "against a cache warmed by the pre-M085 crawl shape "
                              "stays zero-request.")
+    parser.add_argument("--no-blood-eligibility-gate", action="store_true",
+                        help="Replay with the M093 blood-eligibility gate OFF. The "
+                             "flag is the crawl's --no-blood-eligibility-gate "
+                             "rollback, so a replay against a cache warmed by the "
+                             "pre-M093 traversal stays zero-request; a report from a "
+                             "run with no scope artefact then states gate_scope "
+                             "'full' about itself.")
     parser.add_argument("--gedcom-export-all", action="store_true",
                         help="Forward --gedcom-export-all to the crawl so the replay writes "
                              "every opt-in GEDCOM scope (including "
@@ -476,6 +548,11 @@ def main(argv: list[str] | None = None) -> int:
         # sample count -- never a URL, a query body or a person name (INV-05).
         # Written before the exit decision so an aborted run carries its own
         # explanation as data, not just as text a consumer must scrape.
+        # The scope record belongs to this run only when the crawl completed.
+        # An aborted replay never reached the terminal scope artefact, so an
+        # older summary in --output-dir is another run's and must not be
+        # attributed to this one.
+        scope_record = None if aborted else _newest_scope_record(Path(args.output_dir))
         report = _build_report(
             rc=rc,
             session=session,
@@ -483,6 +560,8 @@ def main(argv: list[str] | None = None) -> int:
             log_name=log_path.name,
             on_miss=args.on_miss,
             aborted=aborted,
+            scope=scope_record,
+            gate_off=args.no_blood_eligibility_gate,
         )
         target = Path(args.report_json)
         target.parent.mkdir(parents=True, exist_ok=True)

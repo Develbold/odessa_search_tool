@@ -1137,15 +1137,22 @@ def test_runner_writes_its_provenance_json_on_an_aborted_run(tmp_path, capsys):
     assert payload["cache_misses"] == 1
     assert payload["live_requests"] == 0
     assert payload["search_log_live_request_lines"] == 0
-    # Name-free: counts, the log filename and a miss sample count only.
-    # M062/S04 adds the producer's own ``misses_served`` and ``degraded``
-    # fields (the emigration census refuses a report whose flag contradicts
-    # its counts); they are still counts/booleans, never a name or a URL.
+    # Name-free: counts, the log filename, a miss sample count and the
+    # M093/S03 traversal posture/ring counts only.  M062/S04 adds the
+    # producer's own ``misses_served`` and ``degraded`` fields (the emigration
+    # census refuses a report whose flag contradicts its counts); they are
+    # still counts/booleans, never a name or a URL.
     assert set(payload) == {
         "exit", "cache_hits", "cache_misses", "misses_recorded", "live_requests",
         "search_log_live_request_lines", "search_log", "missed_samples",
         "on_miss", "aborted", "misses_served", "degraded",
+        "gate_scope", "scope_blood", "scope_affinal",
+        "scope_in_law_parents", "scope_total",
     }
+    # An aborted replay never wrote its own scope artefact: counts are None
+    # (not 0) and the posture falls back to the flag (no rollback here).
+    assert payload["gate_scope"] == "gated"
+    assert payload["scope_total"] is None
     # An aborted replay stopped before answering any miss.
     assert payload["misses_served"] == 0
     assert payload["degraded"] is False
@@ -1165,6 +1172,7 @@ def test_runner_forwards_the_m064_mint_guard_rollback():
         no_cross_document_row_merge=False, no_source_less_mint_guard=True,
         no_alternate_surname_search=False,
         no_derive_child_search_subjects=False,
+        no_blood_eligibility_gate=False,
         gedcom_export_all=False,
     )
     argv = runner._build_cli_argv(args)
