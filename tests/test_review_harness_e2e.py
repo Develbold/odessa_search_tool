@@ -101,12 +101,14 @@ _BASELINE_COUNTS = {
     "incorrect": 5, "still_wrong": 5, "fixed": 0, "unreplayable": 0,
     "correct": 3, "regressions": 0, "unknown": 0,
     "missing": 0, "still_missing": 0, "now_found": 0,
+    "recall_out_of_scope": 0,
 }
 
 _REFINED_COUNTS = {
     "incorrect": 5, "still_wrong": 4, "fixed": 1, "unreplayable": 0,
     "correct": 3, "regressions": 0, "unknown": 0,
     "missing": 0, "still_missing": 0, "now_found": 0,
+    "recall_out_of_scope": 0,
 }
 
 
@@ -388,7 +390,7 @@ def test_baseline_engine_unchanged_every_incorrect_verdict_still_wrong(reviewed,
 
     json_out = _run_harness(capsys, reviewed.index_path, json_mode=True)
     payload = json.loads(json_out)
-    assert payload["schema_version"] == 4
+    assert payload["schema_version"] == 5
     assert payload["counts"] == _BASELINE_COUNTS
     assert [case["status"] for case in payload["cases"]] == [
         rh.STATUS_STILL_DERIVED
@@ -620,7 +622,7 @@ def test_cli_review_harness_classifies_warning_verdicts_with_the_new_statuses(
     warn_reviewed, capsys,
 ):
     """A real ``review-harness --json`` run over the warning corpus: exit
-    0, valid JSON, schema_version 4, the warning cases classified with
+    0, valid JSON, schema_version 5, the warning cases classified with
     the new statuses (still_rejected at baseline; the identity-split
     note also still_rejected now that it has a replay question), fact
     cases unchanged, and comment-free stdout."""
@@ -648,11 +650,12 @@ def test_cli_review_harness_classifies_warning_verdicts_with_the_new_statuses(
 
     json_out = _run_harness(capsys, warn_reviewed.index_path, json_mode=True)
     payload = json.loads(json_out)
-    assert payload["schema_version"] == 4
+    assert payload["schema_version"] == 5
     assert payload["counts"] == {
         "incorrect": 4, "still_wrong": 4, "fixed": 0, "unreplayable": 0,
         "correct": 1, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
     warn_cases = {case["fact_id"]: case for case in payload["cases"] if case["kind"] == "warning"}
     assert set(warn_cases) == {sheet_rej, visit_conflict, identity, lifespan}
@@ -745,21 +748,22 @@ def _install_sibling_rule(monkeypatch) -> None:
     monkeypatch.setattr(crawl, "extract_relatives", sibling_rule)
 
 
-def test_cli_review_harness_answers_recall_reports_with_schema_version_4(
+def test_cli_review_harness_answers_recall_reports_with_schema_version_5(
     recall_reviewed, capsys,
 ):
     """The recall workflow at the product surface: stub-transport crawl ->
     real VerdictStore.record_recall_person -> real review-harness --json
-    through the CLI.  schema_version 4, the recall case present with the
+    through the CLI.  schema_version 5, the recall case present with the
     right status and counts, and both report forms stay name-free and
     comment-free where the contract demands it."""
     json_out = _run_harness(capsys, recall_reviewed.index_path, json_mode=True)
     payload = json.loads(json_out)
-    assert payload["schema_version"] == 4
+    assert payload["schema_version"] == 5
     assert payload["counts"] == {
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 0,
         "correct": 0, "regressions": 0, "unknown": 0,
         "missing": 1, "still_missing": 1, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
     case = _json_case(payload, recall_reviewed.recall["fact_id"])
     assert case["kind"] == "recall"
@@ -787,6 +791,20 @@ def test_cli_review_harness_answers_recall_reports_with_schema_version_4(
     assert f"comment: {_RECALL_COMMENT}" in line
 
 
+def test_counts_carry_the_out_of_scope_recall_class(recall_reviewed, capsys):
+    """REPORT_SCHEMA_VERSION 5 (M093/S03, SPEC 13.3): the end-to-end report is
+    version 5 and its pinned counts include ``recall_out_of_scope``.  This
+    corpus is an ungated run, so the class is present and zero -- the key
+    exists without the answer being invented."""
+    payload = json.loads(_run_harness(capsys, recall_reviewed.index_path, json_mode=True))
+
+    assert payload["schema_version"] == 5
+    assert "recall_out_of_scope" in payload["counts"]
+    assert payload["counts"]["recall_out_of_scope"] == 0
+    assert payload["counts"]["missing"] == 1
+    assert payload["counts"]["still_missing"] == 1
+
+
 def test_cli_review_harness_moves_the_recall_to_now_found_after_the_engine_change(
     recall_reviewed, monkeypatch, capsys,
 ):
@@ -802,7 +820,7 @@ def test_cli_review_harness_moves_the_recall_to_now_found_after_the_engine_chang
     _install_sibling_rule(monkeypatch)
 
     demo = json.loads(_run_harness(capsys, recall_reviewed.index_path, json_mode=True))
-    assert demo["schema_version"] == 4
+    assert demo["schema_version"] == 5
     assert demo["counts"]["missing"] == 1
     assert demo["counts"]["still_missing"] == 0
     assert demo["counts"]["now_found"] == 1
