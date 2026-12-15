@@ -358,6 +358,284 @@ pins the retention, and
 `tests/test_crawl_eligibility_gate.py::test_late_discovered_blood_relative_reshapes_the_ring`
 pins this worked ripple over the stubbed orchestrator.
 
+## 5. D085
+
+The scope ring is a per-version reachability memo of the same class the project
+already uses for `kinship_of`, `connection_category`, `lineage` and the queue's
+resolve memo (D085). This section states its home, its key, the mutation paths
+that must invalidate it, and the paths that deliberately do not.
+
+### 5.1 The memo
+
+The scope has one home and two views. `kinship.blood_scope_ids(graph, root_id)`
+returns a `frozenset[str]` of the person ids in the ring; its companion
+`kinship.blood_scope_counts(graph, root_id)` returns a `tuple[int, int, int,
+int]` of `(blood, affinal, in_law_parents, total)`. Both live in
+`odessa_tool/kinship.py` beside `_MEMO` and `_CONNECTION_MEMO`, both are pure
+reads that touch no Person, edge or version counter, and both are served by
+exactly one memo entry held in `kinship._SCOPE_MEMO`, a
+`weakref.WeakKeyDictionary` whose value is the triple `(key, frozenset,
+counts)`.
+
+One entry serving both views is the point, not an optimization. The set is the
+union the counts describe, `total` is `len(frozenset)`, and neither view can be
+recomputed from a different population than the other, so the gate's decisions
+and the artefact's arithmetic cannot disagree. The key is the tuple `(root_id,
+graph.topology_version, graph.identity_version)` and the entry is replaced
+whenever that tuple changes, exactly as `kinship_of` replaces its own. No third
+counter is introduced. The scope is a pure function of the Person set, the
+recorded parent-child edges and the recorded spouse edges — the precise inputs
+`kinship_of` already declares and keys on — so a third counter would be a
+second source of truth for a question the existing pair already answers, and
+the two could drift. `topology_version` covers edge changes and re-anchored
+roots; `identity_version` is also required because the ring enumerates every
+Person, including a newly created, still-unconnected node that bumps no
+topology. That is the same argument `kinship_of`'s docstring records, and it is
+inherited rather than restated in code.
+
+The blood and affinal clauses delegate to `kinship_of` — `degree is not None`
+and `affinal` respectively — and the in-law-parent clause reads each affinal
+person's parents through `graph.parents_of`, with spouses read through
+`graph.spouses_of`. Deriving the ring this way is what makes it edge-complete
+and independent of the export threshold (section 2); the function is a reader,
+not a resolver, and it never consults `graph.families(min_confidence=...)`.
+A `root_id` that is absent from the graph degenerates to `{root_id}`, mirroring
+`gedcom_blood_relatives_ids`. One call is a dictionary lookup plus a tuple
+compare, so the predicate of section 3.1 remains a constant-time membership
+test rather than a per-pop graph walk.
+
+Both failure directions are named here because neither raises. A missed bump —
+a mutation path that can change the Person set, a parent-child edge or a spouse
+edge without incrementing the matching counter — serves a stale set, and its
+consequence is that a newly in-scope person is never searched: no error, no
+warning, and no artefact records the omission, because the counts artefact
+still describes a ring that includes the omitted person. The only symptom is a
+thinner answer later, which is the failure the roadmap names. The opposite
+direction, a set that fails to shed a person who has left the ring, does not
+produce a wrong node; it keeps spending requests on an out-of-scope person and
+makes the artefact's counts disagree with the queue's decisions. Both are
+pinned by named tests in section 13.2.
+
+### 5.2 The mutation-path audit
+
+At this revision `odessa_tool/graph.py` contains 18 increment sites across 13
+methods: 5 identity sites and 13 topology sites. The table lists each method
+and the counter it bumps; `_reassign_mismatched_spouse_edges` carries two
+topology sites, and a method that mints or merges an identity and re-points
+edges in the same operation carries one of each. The totals are re-derived
+from the file when this section is edited; the Phase-2 obligation
+`tests/test_blood_scope_memo.py::test_every_public_mutator_invalidates_the_scope_memo`
+recomputes the method list from the source rather than hardcoding it, so a new
+bump site that is not classified here fails that test rather than silently
+entering the tree.
+
+| counter | method | why the scope can move |
+| --- | --- | --- |
+| identity | `get_or_create_person` | a new Person enters the candidate population, even when no edge is created yet |
+| topology | `withhold_relationship` | removes recorded edges of a relationship type, moving parent-child and spouse membership |
+| topology | `set_generation_root` | re-anchors the root the whole classification is relative to |
+| topology | `add_relationship` | adds a parent-child or spouse edge, the ring's two edge inputs |
+| topology | `_reattribute_spouse_cluster` | re-points spouse edges to a surviving identity |
+| identity + topology | `_split_off_spouse_cluster` | mints split identities and rewires their spouse edges |
+| topology | `_repoint_parent_edges` | moves a child's parent edge from one identity to another |
+| identity + topology | `_merge_identity` | merges one Person into another and re-points every edge the merged person carried |
+| topology (two sites) | `_reassign_mismatched_spouse_edges` | re-points mismatched spouse edges in two passes, each a topology change |
+| topology | `_move_family_to_identity` | reassigns children and spouse rows to a different identity |
+| identity + topology | `_mint_adult_identity_for_family` | creates an identity for an adult in a family and attaches its edges |
+| topology | `_split_concurrent_union_fathers` | separates concurrent unions by re-pointing parent edges |
+| identity + topology | `_mint_concurrent_union_father_identity` | mints the separated father's identity and attaches its edges |
+
+The increment-bearing helpers above are reached through mutation entry points
+that do not increment themselves. Each of these was read at this revision and
+is listed with what it reaches: `reconcile_family_consistency` (the whole
+post-crawl family pass, which reaches `withhold_relationship`,
+`_repoint_parent_edges`, `_rederive_pair_missing_parents` and
+`_merge_identity` through its subpasses); `_merge_duplicate_identities` and
+`_merge_cross_document_same_rows` (both reach `_merge_identity`);
+`_rederive_missing_parent_edges` (reaches `_rederive_pair_missing_parents`);
+`_restore_deferred_parent_child_claims` (reaches `add_relationship`);
+`split_fused_spouses` and `split_concurrent_spouse_cluster` (reach
+`_reattribute_spouse_cluster` and `_split_off_spouse_cluster`). The direct
+public mutators are `get_or_create_person`, `add_relationship`,
+`withhold_relationship` and `set_generation_root`.
+
+The audit method is part of the contract. Every public method of
+`PersonGraph` was read at this revision and classified as bumping directly,
+funnelling through a bumping helper, or unable to change scope; the list above
+is exhaustive at this revision, and a new mutation path added later must be
+classified in the same place before it ships. A private subpass is not an
+escape hatch: the post-crawl pass's private subpasses reach the bumping
+helpers named above, so a subpass that mutates scope without a bump would show
+up as a missing helper, not as an unclassified method.
+
+### 5.3 The deliberate non-bumpers
+
+The following mutating methods do not bump either counter, and must not. Each
+reason is a statement about the scope's inputs, not a convenience.
+
+- `merge_person_attrs` writes facts, notes, sources, surnames and statement
+tallies onto an existing Person. It calls no edge mutator, so no parent-child
+or spouse edge can appear or vanish, and the Person set is unchanged.
+- `record_marriage` records a marriage claim in the marriage store; the spouse
+edge, when it is built, goes through `add_relationship`, which bumps.
+- `activate_phase2` changes no node, edge or identity; it flips a crawl-phase
+flag that ordering reads.
+- `flag_multiple_spouses` reads `spouses_of` and adds explanatory notes; it
+creates no edge.
+- `record_parent_cell_sex` appends a cell-sex claim for the family pass to
+apply; it creates no parent-child edge and the claim itself is not a scope
+input.
+- `defer_parent_child_claim` stores a deferred claim; the edge is created
+later by `_restore_deferred_parent_child_claims` through `add_relationship`.
+- `withhold_surname_harvest` replaces the display-only surname set directly on
+the Person and records its note through `merge_person_attrs`; surnames are
+neither an identity key nor part of reachability, so the Person count and both
+edge classes are unchanged.
+- `withhold_spouse_generation_collisions` pops phantom marriage records and
+their provenance from the marriage store and returns the withheld pairs. A
+marriage record is not a scope input — the classification reads the Person
+set and the recorded edges — so removing one cannot move the ring.
+- `resolve_relation_type_conflict` chooses which of two competing recorded
+edge types stands; the actual withholding goes through `withhold_relationship`,
+which bumps.
+- The shared family index is a read-through cache keyed on
+`topology_version`, not a mutation; rebuilding it changes no Person and no
+edge.
+
+## 6. Byproduct
+
+The gate refuses a search slot, never a person (D-02, INV-03). The byproduct
+class is where that distinction is visible: an out-of-scope person who appears
+in a row of a fetched document is recorded as a node with that row's facts and
+one explanatory note, and is never searched.
+
+### 6.1 The note
+
+The note's prefix is `crawl.OUT_OF_SCOPE_NOTE_PREFIX`, whose value is
+`Not searched (out of eligibility scope)`. The full note is that prefix
+followed by `; source document(s): ` and the document URLs of every fact
+statement the person carries, deduplicated, lexicographically sorted and
+joined with a comma and a space. One note is written per person, never one per
+document, and it is appended once per crawl through the public
+`merge_person_attrs(notes=[...])` path so note semantics stay shared with every
+other graph note rather than growing a second writer.
+
+The note names source documents only. A document URL is the currency every
+existing provenance value in the export already carries, so the note adds no
+new class of tracked text; it names no person, no query and no document
+content. Sorting and deduplication make the export byte-identical on an
+unchanged re-run. The note is the direct expression of INV-03's shape at the
+search layer: the slot is refused, and the node, its row facts and an
+explanatory note all survive, so a human reading the export can see both that
+the person exists and why they were not searched.
+
+### 6.2 The recording pass
+
+The pass runs post-crawl, after the family-consistency reconcile and before
+export, and only when `config.blood_eligibility_gate` is true. With the
+rollback flag set there is no eligibility scope in force, so the pass is
+skipped entirely: a person left unsearched for budget, depth or hop reasons
+must never be labelled as excluded by a scope that is not applied, and the
+ungated export stays byte-identical to the pre-gate one.
+
+A Person receives the note when all three conditions hold: the person is not in
+the final `kinship.blood_scope_ids` set, the person was not searched in this
+run, and the person carries at least one fact statement with a document URL.
+The searched-set exclusion is mandatory. It is what keeps the note off a person
+who was legitimately searched before a late re-scope pushed their identity out
+of the ring; a node carrying both search-derived facts and an out-of-scope note
+would be a lie about the run. The crawl supplies the pass the run's searched
+identity set, so the test is a set-membership check rather than a re-derived
+proxy.
+
+The pass never enqueues and never touches the queue. "Never a search slot" is
+therefore structural: the pass receives no queue, cannot construct a search
+request, and the scope artefact's counts are its only output beyond the notes
+themselves. It returns its note count, which the scope artefact records as
+`byproduct_notes` (section 3.3). Coverage is the whole record, not a narrower
+reported subset: every out-of-scope person appearing in a fetched row receives
+the note, and the D-02 class — siblings and children of affinal people — is
+where the note matters most but is not a filter on who receives one. There is
+no second field and no per-class breakdown, because SCOPE-03 names the whole
+record as the thing to count.
+
+## 7. The ambiguity fallback
+
+The gate is name-blind at the search layer, so a blood ancestor whose name
+collides with another identity can go under-searched. D-07 accepts the INV-02
+same-name risk and bounds the compensation: a flagged ancestor triggers a
+one-hop affinal sweep under a fixed request cap, recorded in the run's
+provenance.
+
+### 7.1 Trigger class
+
+A flagged ancestor is a Person for whom all of the following hold: the
+`Kinship` entry has `degree is not None` and `degree > 0`, and `up_person` is
+`0` — the direct-ancestor ladder of parent, grandparent and great-grandparent,
+with the degree test excluding the subject, whose degree is 0 — and the graph
+records the existing identity-split class for the person, meaning
+`identity_variants(given, surname, variant_table)` is non-empty or
+`_is_split_identity(person_id)` is true. Nothing else triggers the fallback.
+The trigger is never a name-similarity test: it reads the same split/conflict
+classification the identity guards already maintain, so INV-02's exact-
+comparison rule is not loosened by the fallback's existence.
+
+The crawl's ledger reason codes `LEDGER_REASON_CONFLICT_UNRESOLVED` and
+`LEDGER_REASON_AMBIGUOUS_IDENTITY` name the same phenomenon at the candidate
+seam. They are the provenance vocabulary the fallback reports with, not a
+second detector: the trigger is the graph's identity-split class, and the
+ledger codes are how that class is already spoken about.
+
+### 7.2 The sweep and the cap
+
+For a flagged ancestor the scheduler enqueues each person returned by
+`spouses_of(ancestor_id)` and each person returned by `parents_of(spouse_id)`
+for those spouses, as a terminal direct search subject at
+`config.max_tree_search_depth`. Each admitted identity is added to the existing
+`terminal_subject_identities` set, so the terminal contract carries over
+unchanged: the person is searched for their own facts, their relatives are
+recorded at the next depth and are never re-enqueued. The sweep is one hop —
+spouses of the ancestor, then parents of those spouses — and stops there.
+
+The bound is `CrawlConfig.ambiguity_fallback_max_requests: int = 96`, which is
+two people at the measured 48 POSTs per person. The cap is measured as the
+delta of `session.request_count` since the first fallback enqueue, and it is
+checked before enqueuing each further fallback person. A person already
+enqueued therefore always finishes, so INV-04's soft-budget policy still wins
+and the cap can be overshot by at most one person's search. A value of 0
+disables the fallback; that is a distinct rollback from
+`--no-blood-eligibility-gate`, and it does not restore the ungated traversal.
+
+The scheduler itself runs only when `config.blood_eligibility_gate` is true. It
+exists to compensate for the gate's same-name blindness, so with the rollback
+flag set it enqueues nothing, and the ungated traversal is the pre-gate
+traversal exactly. Admission is idempotent per ancestor: each flagged ancestor
+is admitted once, tracked in a crawl-local set, so repeated iterations do not
+re-enqueue the same neighbourhood. The scheduler is a per-iteration step whose
+trigger scan is version-memoized, so it costs nothing on an iteration where no
+counter changed.
+
+The fallback searches names only. It never merges identities, never loosens the
+exact-comparison rule, and never turns a withheld edge into a linked one. Its
+entire effect is to add bounded search slots for people already connected to a
+flagged ancestor through recorded spouse and parent edges.
+
+### 7.3 Provenance
+
+The scheduler's own counters feed two scope-artefact keys defined in section
+3.3: `fallback_searches`, the number of people it enqueued, and
+`fallback_cap`, the configured bound. Both are counts and neither names a
+person, so the artefact stays INV-05-safe.
+
+The per-ancestor completeness status vocabulary is
+`parent-pair-cited`, `searched-exhaustively` and
+`still-ambiguous-after-fallback`. The first says the ancestor's parent pair is
+cited by a document; the second says the neighbourhood was searched within the
+cap and no ambiguity remains; the third says the cap was reached with the
+ambiguity unresolved. D-07's "resolved / still-ambiguous" mapping lands on the
+last two, and the completeness report is the surface that states one status per
+flagged ancestor within the generation bounds.
+
 ## 10. Ordering and eligibility
 
 The existing maintenance rule says `--strategy` changes who is searched first
@@ -391,3 +669,141 @@ independent of the orchestrator and unit-testable with a plain lambda.
 `tests/test_search_order.py::test_gate_off_leaves_the_pop_sequence_byte_identical`
 and `tests/test_search_order.py::test_tier_order_stays_the_five_labels` are the
 two guards that keep the restriction from drifting into an ordering change.
+
+## 12. Failure-mode register
+
+The register lists every way this contract can fail silently, the observable
+signal that it has failed, the test that catches it, and the invariant at
+stake. A failure with no row here is a missing test, so the register is
+extended before the contract is signed off, never after. Every catching test
+named below is a named obligation in section 13.
+
+| failure | observable signal | catching test | invariant at stake |
+| --- | --- | --- | --- |
+| the scope memo serves a stale set after a late graph mutation | a person who should be searched never appears in the search order | `tests/test_blood_scope_memo.py::test_every_public_mutator_invalidates_the_scope_memo` | none directly; the consequence is a silent omission |
+| the scope memo fails to shed a person who has left the ring | request count above the gated estimate, and scope counts that disagree with the searched set | `tests/test_blood_scope_memo.py::test_scope_memo_matches_oracle` | none directly; the consequence is wasted budget |
+| the set and the counts views are served from different populations | `total` differs from the size of the returned set | `tests/test_blood_scope_memo.py::test_counts_view_matches_the_set_view` | none directly; the consequence is a lying artefact |
+| a refused entry is deleted instead of retained, so a late-discovered relative cannot re-scope it | the ripple acceptance test's expected search set is short by the re-scoped people | `tests/test_crawl_eligibility_gate.py::test_late_discovered_blood_relative_reshapes_the_ring` | INV-03's shape: the person survives, only the slot is refused |
+| a byproduct note lands on a person who was searched | a node carrying both search-derived facts and an out-of-scope note | `tests/test_byproduct_notes.py::test_searched_person_never_gets_a_byproduct_note` | INV-03 |
+| note text is unsorted or duplicated across runs | the byte-identical re-run comparison fails | `tests/test_byproduct_notes.py::test_byproduct_note_text_is_deterministic_across_runs` | none directly; the consequence is a non-reproducible export |
+| the byproduct pass runs under the rollback | an ungated run exports out-of-scope notes it must not | `tests/test_byproduct_notes.py::test_ungated_run_writes_no_byproduct_notes` | none directly; the consequence is a broken field rollback |
+| the fallback runs without its cap | request count above the gated estimate with fallback provenance present | `tests/test_ambiguity_fallback.py::test_fallback_respects_the_request_cap` | INV-04's budget policy stays in `crawl.py` |
+| the fallback is re-triggered for the same ancestor on every iteration | fallback search count exceeds the neighbourhood size | `tests/test_ambiguity_fallback.py::test_fallback_is_idempotent_per_ancestor` | none directly; the consequence is duplicate requests |
+| the fallback changes identity resolution | an identity merge or a loosened comparison appears after a fallback search | `tests/test_ambiguity_fallback.py::test_fallback_never_changes_identity_resolution` | INV-02 |
+| the fallback scheduler runs under the rollback | an ungated run enqueues a fallback subject it must not | `tests/test_ambiguity_fallback.py::test_ungated_run_never_enqueues_a_fallback_subject` | none directly; the consequence is a restored pre-gate shape only on paper |
+| the gate is bypassed under one strategy | the parametrized strategy test's out-of-scope person is searched under that strategy | `tests/test_search_order.py::test_gate_applies_under_all_three_strategies` | none directly; the consequence is eligibility drift |
+| the gate-off path is not byte-identical to the pre-gate traversal | a golden pop sequence differs | `tests/test_search_order.py::test_gate_off_leaves_the_pop_sequence_byte_identical` and `tests/test_crawl_eligibility_gate.py::test_flag_off_replays_the_full_traversal_shape` | none directly; the consequence is a broken field rollback |
+| a sixth tier is introduced for exclusion | the five-label assertion fails | `tests/test_search_order.py::test_tier_order_stays_the_five_labels` | INV-03's unconnected-tier contract |
+| the scope artefact's counts stop adding up | blood plus affinal plus in-law parents differs from `total` | `tests/test_scope_summary.py::test_scope_summary_fixed_key_order_and_arithmetic` | none directly; the consequence is a lying measurement |
+| the gate changes how a fetched document is read | a fetched document yields a different family set than an ungated run | `tests/test_crawl_eligibility_gate.py::test_gated_crawl_searches_only_the_scope_ring` | INV-01, which the gate must leave untouched |
+| an explicit out-of-scope search subject is silently skipped instead of refused | the run completes, the requested person is never searched, and no error or artefact records the drop | `tests/test_crawl_eligibility_gate.py::test_out_of_scope_explicit_subject_fails_before_any_request` | none directly; the consequence is a silently discarded operator instruction |
+| the override admits the subject but re-enqueues its relatives | a terminal direct search grows a search frontier | `tests/test_crawl_eligibility_gate.py::test_allow_out_of_scope_subject_runs_a_terminal_direct_search` | INV-03's terminal-subject contract |
+| the flag is not threaded from the CLI to the config | the rollback option has no effect on the run's gate state | `tests/test_cli.py::test_no_blood_eligibility_gate_flag_rolls_back` | none directly; the consequence is an unreachable rollback |
+
+## 13. Phase-2 test obligations
+
+These are obligations, not existing tests. Phase 2 writes them red-first from
+this section; a name here is the contract, so renaming one is a contract
+change. The gate-mechanics cases live in the queue, crawl-orchestrator and CLI
+suites; the memo, byproduct, fallback and artefact cases live in their own
+files so a failing behaviour names the design it violates.
+
+### 13.1 Gate mechanics
+
+`tests/test_search_order.py`:
+
+- `test_gate_admits_only_in_scope_entries` — an out-of-scope pending entry is
+  never returned by `popleft`, while an in-scope entry beside it is.
+- `test_gate_retains_an_ineligible_entry_for_a_later_version` — the refused
+  entry is still present in `__len__` and is served once the graph version
+  changes to admit it.
+- `test_gate_applies_under_all_three_strategies` — parametrized over
+  `ancestors-first`, `direct-first` and `bfs`; the gate admits and refuses the
+  same population under each.
+- `test_gate_off_leaves_the_pop_sequence_byte_identical` — with `eligible=None`
+  the pop sequence for a fixed graph equals the pre-gate golden sequence.
+- `test_tier_order_stays_the_five_labels` — `TIER_ORDER` is exactly
+  `("self", "ancestor", "descendant", "collateral", "unconnected")`.
+- `test_excluded_names_accumulates_distinct_names` — a repeatedly refused name
+  is recorded once, and an admitted entry's name is not recorded at all.
+- `test_popleft_raises_index_error_when_only_ineligible_remains` —
+  `popleft` raises exactly when `__bool__` is false.
+
+`tests/test_crawl_eligibility_gate.py`:
+
+- `test_gated_crawl_searches_only_the_scope_ring` — the section 2.1 decision
+  table, executed over the stubbed orchestrator.
+- `test_late_discovered_blood_relative_reshapes_the_ring` — the worked ripple
+  of section 4.1.
+- `test_out_of_scope_explicit_subject_fails_before_any_request` —
+  `crawl.EligibilityRefusalError` is raised before any request is recorded and
+  no artefact is written.
+- `test_allow_out_of_scope_subject_runs_a_terminal_direct_search` — the
+  override searches the subject's own facts, records relatives, enqueues none,
+  and reports `gated-override`.
+- `test_flag_off_replays_the_full_traversal_shape` — the rollback reaches the
+  full-traversal search set and the pre-gate export bytes.
+
+`tests/test_cli.py`:
+
+- `test_no_blood_eligibility_gate_flag_rolls_back` — the CLI option reaches
+  `CrawlConfig.blood_eligibility_gate` as `False`.
+- `test_out_of_scope_subject_error_exits_non_zero` — the refusal message is
+  printed on stderr and the process exits non-zero from both call sites.
+
+### 13.2 Memo, byproducts, fallback
+
+`tests/test_blood_scope_memo.py`:
+
+- `test_scope_memo_matches_oracle` — the memoized set equals a fresh recompute
+  after both counters are bumped.
+- `test_every_public_mutator_invalidates_the_scope_memo` — parametrized over
+  the audited mutators of section 5.2, asserting the recomputed set is observed
+  rather than served from the memo; the parametrization is re-derived from
+  `graph.py`, not hardcoded.
+- `test_scope_is_kinship_plus_one_hop` — the set equals blood plus affinal plus
+  the parents of affinal people, against a hand-built graph.
+- `test_scope_degenerate_root_is_the_root_only` — an absent root yields
+  `{root_id}`.
+- `test_scope_does_not_mutate_the_graph` — both counters are unchanged after a
+  call.
+- `test_counts_view_matches_the_set_view` — `total` equals the set's size, the
+  components sum to `total`, and one memo entry serves both views.
+
+`tests/test_byproduct_notes.py`:
+
+- `test_out_of_scope_row_person_gets_node_facts_and_one_note` — the node, the
+  row's facts and exactly one note survive a refused search slot.
+- `test_note_lists_each_source_document_once_in_sorted_order` — the note text
+  is the prefix, the separator and the sorted distinct URLs.
+- `test_searched_person_never_gets_a_byproduct_note` — the searched-set
+  exclusion holds even after a late re-scope.
+- `test_byproduct_note_count_is_in_the_scope_artefact` — the returned count is
+  the artefact's `byproduct_notes`.
+- `test_byproduct_note_text_is_deterministic_across_runs` — two runs over the
+  same documents produce identical note bytes.
+- `test_ungated_run_writes_no_byproduct_notes` — the rollback skips the pass
+  entirely.
+
+`tests/test_ambiguity_fallback.py`:
+
+- `test_flagged_ancestor_triggers_the_one_hop_affinal_sweep` — the spouses of
+  the ancestor and their parents are admitted, and nothing beyond them.
+- `test_fallback_respects_the_request_cap` — enqueues stop at the
+  `session.request_count` delta bound, and an already-enqueued person finishes.
+- `test_fallback_is_idempotent_per_ancestor` — a second iteration admits no
+  duplicate.
+- `test_fallback_records_provenance_counts` — `fallback_searches` and
+  `fallback_cap` carry the scheduler's own numbers.
+- `test_fallback_never_changes_identity_resolution` — no merge, split or
+  comparison change follows a fallback search.
+- `test_ungated_run_never_enqueues_a_fallback_subject` — the rollback leaves the
+  scheduler inert.
+
+`tests/test_scope_summary.py`:
+
+- `test_scope_summary_fixed_key_order_and_arithmetic` — the nine keys appear in
+  the fixed order of section 3.3, the components sum to `total`, and the
+  payload is deterministic.
+- `test_gate_off_writes_the_full_gate_state` — an ungated run writes
+  `gate_scope` `full` with its own graph's counts.
