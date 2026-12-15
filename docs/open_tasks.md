@@ -13186,3 +13186,90 @@ The scope-sizing measurement behind alternative (a) is reproducible offline via
 `scripts/measure_blood_scope.py` (counts-only, INV-05): in-scope 467 (322 blood
 + 69 affinal + 76 in-law parents), 8.0x request reduction, warm delta 880 forms,
 ancestors 8/8 covered by in-scope searches alone.
+
+## 115. M093/S04 measured record: the blood-eligibility gate's offline validation (2026-12-15)
+
+This section records the M093 validation measurement: the gate's scope ring, the
+ancestor-recall pre-check and the new per-ancestor completeness report, re-derived
+by named functions over the operator state with **zero live requests by
+construction**. Counts, class names and enum spellings only -- no subject, person,
+place, URL or document text (INV-05). The instrument is
+`scripts/measure_blood_scope.py`: it reads the fullmap record round's
+kinship/relationships/people CSVs, its recorded-misses JSONL and search log, plus
+the warm `.odessa_cache`, and issues no request at all. Run on 2026-12-15 with its
+defaults (fullmap dir `odessa_results/M092_rewarm_record/fullmap`, cache
+`.odessa_cache`): exit code 0 in 33 s. Section F of its output is the new
+completeness report; sections A-E are unchanged for unchanged inputs.
+
+**The measured record** (the boundary-draft ledger template, filled):
+
+| field | value |
+| --- | --- |
+| `gate_scope` | `gated` (modelled by the ring definition; no gated run report exists -- see below) |
+| scope blood | 322 |
+| scope affinal | 69 |
+| `scope_in_law_parents` | 76 |
+| scope total | 467 (322 + 69 + 76) |
+| ancestors recovered | 8 of 8 |
+| fallback searches | not measured (gated-run artefact key; no gated run of the pinned subject) |
+| byproduct notes | not measured (same reason) |
+| replay cache hits | not measured (no gated replay report) |
+| replay misses | not measured (same reason) |
+| replay live requests | not measured (same reason) |
+| exit code | 0 (the measurement script; the replay's own exit code is unmeasured) |
+| certificate path | `odessa_results/M092_certificate/replay_report.json` (absent: the pin is deliberately vacated, section 114.1) |
+
+**What the measurement says.** The ring reproduces the locked definition exactly:
+467 people = 322 blood (including the subject) + 69 affinal spouses + 76 in-law
+parents. The fullmap traversal searched 3,714 people, of which 251 matched an
+in-scope name form and 3,463 did not; at the measured 48 POSTs per person the
+gated shape is 467 x 48 = 22,416 POSTs against the traversal's measured 179,351
+requests, the 8.0x reduction the design targets. The gated warm delta is 880
+unique in-scope miss forms (~25 min at the 1.0 s delay, and an upper bound:
+name matching cannot tell same-named people apart). Ancestor recall is full: 8
+ancestors in the line (2 parents, 4 grandparents, 2 great-grandparents), 16
+distinct citing documents, 8 of 8 fully in-scope-covered, 0 partially covered, 0
+uncovered, **0 at-risk citing documents** -- every citing document is listed by at
+least one cached search issued under an in-scope name form.
+
+**Per-ancestor completeness** (SPEC section 7.3's vocabulary, one composite status
+per ancestor inside the generation bounds; 8 ancestors):
+
+| status | ancestors |
+| --- | --- |
+| `parent-pair-cited` | 3 |
+| `searched-exhaustively` | 3 |
+| `still-ambiguous-after-fallback` | 2 |
+
+The composite status puts the parent pair first, so the three parent-pair-cited
+ancestors carry the still-ambiguous ambiguity axis underneath: on the ambiguity
+axis alone 5 of 8 are still ambiguous and 3 are searched exhaustively. The
+residual is exactly the two flagged ancestors whose parent pair is not cited --
+the accepted same-name residual of D-07, reported rather than guessed (INV-02).
+
+**Not measured, and why.** No gated crawl has run on the pinned subject, so the
+five gated-run/provenance keys above (`gate_scope` as a *recorded* run posture,
+`fallback_searches`, `byproduct_notes`, and the replay counters) have no artefact
+to read; the export this measurement consumes is an ungated fullmap round whose
+schema predates the scope artefact. The pinned certificate path is deliberately
+vacant (section 114.1 moved the pre-M093 aborted report aside), and the two
+preserved reports on that path are pre-schema-5 aborted replays of the pre-gate
+posture, not gated certificates. The gated ring intersects the fullmap miss
+inventory in 880 in-scope forms that are not in the cache, so a zero-miss gated
+replay needs that small warm first (880 POSTs, unlike the ~2x10^5 full-closure
+warm D-06 excludes); the gated certificate is therefore reachable but not yet
+reached, and this record does not claim a green one.
+
+**D-06 non-goal (recorded with the milestone's non-goals).**
+
+> The full-closure cache warm is a deliberately unscheduled non-goal. It is of
+> order 2x10^5 live POSTs against the site, reachable only by turning the gate
+> off, and no phase of this milestone schedules it. The gate exists to make the
+> certificate economically reachable; warming the closure it excludes would
+> undo that argument rather than complete it.
+
+The milestone's other non-goals: INV-02 similarity/phonetic matching (an
+invariant -- merging real people is worse than leaving duplicates for a human to
+merge); category pruning to parent-pair-carrying formats and name-form pruning
+(a future milestone); and raising the kinship degree horizon (separate engine
+work, KIN-01). The gate changes none of the three.
