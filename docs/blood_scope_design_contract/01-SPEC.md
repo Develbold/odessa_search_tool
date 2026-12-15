@@ -636,6 +636,211 @@ ambiguity unresolved. D-07's "resolved / still-ambiguous" mapping lands on the
 last two, and the completeness report is the surface that states one status per
 flagged ancestor within the generation bounds.
 
+## 8. Certificate
+
+The M092 certificate is the final `--on-miss abort` replay of the README's
+record/warm/replay protocol: when the warm cache covers the traversal the
+replay issues no live request, reaches no miss and exits 0. Its report is
+written by `scripts/reexport_cache_only.py` through `--report-json` and is
+pinned at the operator-state path
+`odessa_results/M092_certificate/replay_report.json`; the committed contract
+test `tests/test_m092_zero_miss_certificate.py` is that report's definition.
+
+Re-scoping the certificate means the certificate now attests the traversal
+*shape* as well as the request count. A green replay of the ungated traversal
+is still a green replay, but it is a certificate for a traversal this milestone
+does not ship: it warms and replays the whole marriage-reachable closure, which
+section 10 records as the deliberately unscheduled non-goal. The certificate
+therefore states its own posture and its own scope, and a gate-off report
+cannot satisfy the gated contract.
+
+### 8.1 Report fields
+
+| field | type | meaning |
+| --- | --- | --- |
+| `gate_scope` | string, exactly one of `gated`, `gated-override`, `full` | the posture the replay ran under: the default gated posture, the gated posture in which `--allow-out-of-scope-subject` admitted one explicit out-of-scope terminal subject, or the rollback |
+| `scope_blood` | integer | blood component of the scope ring, including the subject |
+| `scope_affinal` | integer | affinal component: the blood relatives' recorded spouses |
+| `scope_in_law_parents` | integer | in-law-parent component: the recorded parents of affinal people who are neither blood nor affinal |
+| `scope_total` | integer | the ring's size |
+
+The four counts satisfy `scope_total = scope_blood + scope_affinal +
+scope_in_law_parents` on every completed run, because the three components are
+disjoint by construction (section 2). The measured shape the design must be
+able to reproduce is 467 = 322 + 69 + 76.
+
+The mapping from the scope artefact (section 3.3) to the certificate is one row
+per number and is the only mapping: artefact `gate_scope` becomes report
+`gate_scope`; artefact `blood` becomes `scope_blood`; `affinal` becomes
+`scope_affinal`; `in_law_parents` becomes `scope_in_law_parents`; `total`
+becomes `scope_total`. The `scope_` prefix is deliberate: an unqualified
+`blood` or `affinal` beside the certificate's existing cache and miss counts
+would read as another request tally, and the prefix binds each number to the
+ring it counts.
+
+The counts are the run's own scope record. The producer reads them from that
+run's `_scope_summary.json`, which `crawl.write_scope_summary` wrote from
+`kinship.blood_scope_counts` on the finished graph -- the counts view of the
+same `kinship._SCOPE_MEMO` entry that served `kinship.blood_scope_ids` to the
+gate's predicate (section 5.1). Nobody re-derives them: the producer copies,
+the contract test checks arithmetic, and no second algorithm is allowed to
+produce a second answer. `gate_scope` is likewise the run's own recorded
+posture, the artefact's first key, so a gate-off replay says `full` about
+itself rather than being labelled by its reader.
+
+A replay that aborted before the terminal scope artefact was written carries
+`None` for the four counts and its flag-derived posture for `gate_scope`;
+`None` means "not measured" and is never 0, because a zero count is a
+measurement and that run did not make one. Such a report cannot satisfy the
+gated contract of section 8.2 in any case -- an aborted run exits non-zero --
+but the five fields are present on every report, so the report's shape does not
+depend on how far a run got.
+
+The payload stays name-free: four integers and one enum. No URL, person, query
+body, log line or document text enters a certificate field, which is what keeps
+the pinned report safe under INV-05 even though it is written to operator
+state.
+
+### 8.2 Contract-test assertions
+
+The assertions the committed contract test carries; a changed assertion is a
+contract change, not a test edit.
+
+1. `gate_scope` is present and lies in the gated set `{gated, gated-override}`.
+   This one assertion is what makes a gate-off certificate unable to satisfy
+   the gated contract: a gated run cannot search outside the ring (section 3 --
+   an explicit out-of-scope subject stops the run, and every other out-of-ring
+   entry is refused), and the only route to search outside the ring is the
+   rollback, which attests itself as `full`. A value outside the three-value
+   domain, including a missing field, fails.
+2. The arithmetic identity holds on the four counts, each count is an integer
+   and non-negative, and `scope_total` is greater than zero on a completed run.
+3. The green-certificate assertions are unchanged: exit 0, zero live requests
+   read two independent ways (the sentinel session's counter and the crawl's
+   search-log line count), no abort, zero misses reached, zero misses recorded,
+   and nothing degraded.
+4. `_ALLOWED_FIELDS` in `tests/test_m092_zero_miss_certificate.py` grows by
+   exactly these five names and by no others, so an unknown field still fails.
+   `gate_scope` joins the two existing string-valued exceptions in the
+   per-field type loop and is validated against the three-value domain; every
+   other value stays a count, a boolean or `None`.
+5. The pinned-report guard is unchanged in kind:
+   `test_pinned_zero_miss_certificate_is_green_and_name_free` still loud-skips
+   where the gitignored operator certificate is absent (a fresh clone, a
+   worktree or a CI worker holds no report and must not pass silently). A
+   pinned report that exists but lacks the new fields FAILS rather than skips:
+   the skip predicate is file absence only, never field presence, so a
+   pre-gated report left on disk cannot pass by being old.
+6. The offline teeth gain the same assertions, so the battery cannot drift from
+   what the real report is held to. The green fixture in
+   `test_certificate_contract_fails_on_every_broken_counter` carries the five
+   fields, and each of the following must fail the shared checker: `gate_scope`
+   `full` (the named case `test_gate_off_certificate_fails_the_gated_contract`),
+   `gate_scope` an unknown string, a dropped new field, a count given as a
+   string, `scope_total` off by one, a negative count and a `scope_total` of
+   zero.
+
+The open question is whether `gated-override` satisfies the gated contract.
+The proposal this section pins is that it does: the override admits exactly one
+explicit out-of-scope subject as a terminal direct search while the gate stays
+on for everyone else, so the traversal is the gated traversal plus one terminal
+search, whereas `full` is a different traversal. The S03 contract test is where
+that proposal becomes executable; if S03 pins the opposite, this section and
+section 13.3 change with it.
+
+### 8.3 The producer
+
+`scripts/reexport_cache_only.py::_build_report` emits the five fields. It stays
+a pure function of its arguments: the runner reads the run's scope record from
+`--output-dir` after the crawl returns -- exactly one `<base>_scope_summary.json`
+is expected per run, and taking the newest by modification time mirrors the
+existing `_newest_search_log` pattern -- and passes the record in.
+`_build_report` copies the four numbers under their `scope_` names and takes
+`gate_scope` from the record; when no record exists (the aborted case of
+section 8.1) it emits the four counts as `None` and the flag-derived posture.
+No graph is touched, no ring is re-derived, and the function stays testable
+without driving a crawl, which is exactly what the offline teeth of section
+8.2 rely on.
+
+The `--report-json` write path is unchanged: the same
+`json.dumps(report, indent=2, sort_keys=True)` deterministic bytes, the same
+parent-directory creation, and the same write-before-the-exit-decision, so an
+aborted run still carries its own explanation as data. `sort_keys` means the
+five fields appear in alphabetical order inside the file; the contracted thing
+is the field set and the arithmetic, not the file's key order -- fixed key
+order is contracted for the scope artefact (section 3.3), not for the
+certificate.
+
+## 9. The out-of-scope recall
+
+The review harness answers one question per recall report: does the current
+engine, replaying the whole stored corpus, now derive the reported person or
+the asserted edge? Under the gate a third answer exists -- the engine was never
+asked -- and reporting it as `still_missing` would be the floor degradation the
+gate is supposed to end. This section pins that answer class.
+
+### 9.1 The answer class
+
+The vocabulary is pinned: `review_harness.STATUS_OUT_OF_SCOPE` with the value
+`out_of_scope`, and `review_harness.REASON_OUT_OF_SCOPE` with the value
+`out of scope (not searched)`. They join the existing status and reason
+vocabularies beside `STATUS_STILL_MISSING` and the other `REASON_*` constants,
+rather than starting a parallel one, so a reader of a report line sees a single
+vocabulary.
+
+The class is answered for a live recall record whose reported identity lies
+outside the run's scope: the gated crawl could never have searched that name,
+so "the engine did not derive them" is not evidence about the engine. Both
+recall shapes reach it -- the unanchored person report, whose identity is in
+neither the export's persons nor the replay's, and the anchored report, whose
+asserted edge cannot exist because an endpoint was never searched -- and the
+decision lives in `_classify_recall_person`, reached from `_classify_recall`'s
+person branch. A fact recall defers to the person question for the person it
+names and keeps its own answers wherever the question is about a value rather
+than a person.
+
+The scope is supplied by the run and computed with `kinship.blood_scope_ids`
+on the replay graph rooted at the export's own recorded subject -- the same
+primitive, and the same D085 memo, that the gate itself reads. This is
+deliberately not the certificate's no-second-derivation rule (section 8.1).
+The certificate describes a past run's counts and must copy them; the recall
+answer is a per-person question asked of the graph the harness is already
+replaying, so it is answered by the same function the gate uses, over the
+harness's own object, rather than by inventing an id set from an artefact.
+
+The class is never emitted for an ungated run. The scope argument is optional,
+its absence is the ungated and legacy case, and with no scope supplied
+`_classify_recall_person` runs exactly the pre-gate code path, so today's
+answers stand byte-identically. Supplying a scope is what marks the run gated;
+a report cannot become gated by being labelled.
+
+The class is never counted as `still_missing`. `recall_out_of_scope` joins the
+dict `_count_cases` builds in `odessa_tool/review_harness.py`: `missing` keeps
+counting every live recall report exactly once, `recall_out_of_scope` counts
+the out-of-scope subset of it, and no out-of-scope answer ever increments
+`still_missing`. That is the precise property the requirement names -- an
+out-of-scope recall is not a floor degradation -- stated as a counting rule
+rather than as an arithmetic total, because `unreplayable` is shared with
+other record kinds.
+
+The report schema moves with the vocabulary: `REPORT_SCHEMA_VERSION` goes from
+4 to 5, with a version-history sentence in the module's established style and a
+migration checklist derived by grepping `REPORT_SCHEMA_VERSION` and
+`schema_version == 4` across `tests/`, never from memory. At this revision the
+grep resolves to three files. `tests/test_cli.py` carries the JSON-report
+assertion on the schema version and the docstring sentence that names version
+4. `tests/test_review_harness.py` carries two assertions on the version.
+`tests/test_review_harness_e2e.py` carries four version assertions, plus the
+pinned counts dicts that must grow the new key, because `format_json` emits the
+counts dict verbatim beside the version -- a new count without a bump would
+change a pinned-version report silently, which is why the two move together.
+
+The class is a report answer, never an identity decision. It merges nothing,
+splits nothing, and never loosens the exact-comparison key: the reported name
+is keyed by `person_identity_key` exactly as today, and the scope test is a
+membership test on that answer, never a similarity, distance or phonetic test.
+INV-02's tolerance is therefore untouched by the class's existence.
+
 ## 10. Ordering and eligibility
 
 The existing maintenance rule says `--strategy` changes who is searched first
@@ -669,6 +874,85 @@ independent of the orchestrator and unit-testable with a plain lambda.
 `tests/test_search_order.py::test_gate_off_leaves_the_pop_sequence_byte_identical`
 and `tests/test_search_order.py::test_tier_order_stays_the_five_labels` are the
 two guards that keep the restriction from drifting into an ordering change.
+
+## 11. Invariant preservation
+
+The gate is only acceptable if it is a restriction on search and not on the
+invariant set. This section states, one invariant at a time, what the design
+does to preserve it and which section implements the preservation.
+
+### 11.1 INV-01 -- subject-relative extraction preserved
+
+The gate changes which documents are fetched, never how a fetched document is
+read. `extraction._family_sheet_candidates` still emits only from sheets where
+the current subject is the husband, wife, a child or a grandparent, and
+`crawl.py`'s `document_texts` is still re-read for each later subject whose
+search turns the same document up -- free, because the fetch already happened.
+The smaller fetch set is the only change: a document the ring reaches is read
+exactly as before, and a document it does not reach is simply never fetched, so
+no extraction rule moves. The byproduct person of section 6 is recorded from
+the fetching subject's row under that same subject-relative rule; the pass
+never re-reads a document as a family of its own. The measured evidence that
+the smaller fetch set does not narrow the answer is the ancestor coverage of
+section 1: 8 of 8 ancestors reached through in-scope searches alone, with 0
+at-risk citing documents. Implemented by section 2, which decides which
+documents the run fetches, and section 6, which decides how an out-of-scope
+person in a fetched row is recorded.
+
+### 11.2 INV-02 -- name-only identity matching preserved
+
+No part of this design compares names by similarity, distance or phonetic key.
+The ring is the kinship classification's own answer (section 2); the ambiguity
+fallback searches stored names and merges nothing (section 7.2); the byproduct
+pass adds a note and no edge (section 6.2); and the recall class answers "was
+this person eligible to be searched", not "is this the same person" (section
+9.1). The one residual the design cannot remove -- a name shared by an in-scope
+and an out-of-scope identity -- is recorded as accepted risk in the decision
+table (section 2.1), compensated within a bound (section 7) and surfaced by the
+completeness report, never resolved by a guess. Implemented by sections 2, 7
+and 9.
+
+### 11.3 INV-03 -- a failed check rejects the edge, never the person
+
+The gate's refusal is a refusal of a search slot, and the invariant's shape
+appears four times. A refused queue entry is retained, so a person who becomes
+in scope mid-crawl is still there to be searched (section 4.2). An out-of-scope
+person a fetched document names keeps a node, that row's facts and one
+explanatory note naming the source document (section 6). `TIER_ORDER` keeps its
+five labels and the `unconnected` class keeps its served-last, never-dropped
+contract, because eligibility is a predicate and never a sixth tier (section
+3.1). And the one case the design does stop is stopped loudly rather than
+silently: an explicit out-of-scope search subject raises before any request, so
+an operator instruction is never discarded without a message (section 3,
+admission case 2). Implemented by sections 3, 4 and 6.
+
+### 11.4 INV-04 -- the request budget is deliberately soft
+
+The budget's arithmetic, its over-budget allowance and its policy home in
+`crawl.py` are untouched: `PoliteSession.allow_over_budget` still lets the
+person being searched finish, and the gate can only remove candidates, so the
+budget binds later than it did. The fallback's cap of 96 requests is a separate
+explicit bound, measured on the same `session.request_count` delta and checked
+before each further enqueue, so a person already enqueued always finishes and
+the cap can be overshot by at most one person's search; a cap of 0 disables the
+fallback without restoring the ungated traversal. The gate never starts a
+person after exhaustion, and the measured economics -- 467 x 48 = 22,416
+requests against the measured 179,351 -- are a consequence of removing
+candidates, not of a second budget policy. Implemented by sections 7.2 and 10.
+
+### 11.5 INV-05 -- no real personal data in tracked files preserved
+
+Everything this contract defines and every artefact it writes is counts,
+booleans, enums or class names: the nine scope-artefact keys, the five
+certificate fields, the one recall answer count and the ledger template. The
+single place a document identifier appears is the byproduct note, and a
+document URL is the currency every existing provenance value in the export
+already carries, written to gitignored run output rather than to a tracked
+file. The certificate is name-free by shape and is held to that shape by its
+contract test. This document and the boundary drafts name no person, place, URL
+or query, and the drafts are re-scanned by `scripts/scan_personal_data.py` when
+they land (section 14.3). Implemented by sections 3.3, 6.1, 8.1 and 9.1, and by
+the boundary drafts.
 
 ## 12. Failure-mode register
 
@@ -807,3 +1091,97 @@ files so a failing behaviour names the design it violates.
   payload is deterministic.
 - `test_gate_off_writes_the_full_gate_state` — an ungated run writes
   `gate_scope` `full` with its own graph's counts.
+
+### 13.3 Certificate and recall
+
+`tests/test_m092_zero_miss_certificate.py`:
+
+- `test_certificate_reports_the_gate_state` — a green report carries
+  `gate_scope` in the gated set, and a `full` report is rejected.
+- `test_certificate_scope_counts_are_arithmetic` — the four counts are
+  non-negative integers whose components sum to `scope_total`.
+- `test_gate_off_certificate_fails_the_gated_contract` — an otherwise-green
+  report whose `gate_scope` is `full` fails the shared checker.
+- `test_certificate_field_set_is_the_pinned_allowlist` — `_ALLOWED_FIELDS` is
+  the pinned set plus exactly the five new names, and an unknown field still
+  fails.
+
+`tests/test_recall_scope_answer.py`:
+
+- `test_out_of_scope_recall_answers_out_of_scope` — an unanchored and an
+  anchored report whose identity lies outside the supplied scope both answer
+  `out_of_scope` with the pinned reason text.
+- `test_out_of_scope_recall_is_never_counted_as_still_missing` — the counts
+  dict moves the case into `recall_out_of_scope` and leaves `still_missing`
+  unchanged.
+- `test_ungated_run_never_emits_the_out_of_scope_class` — with no scope
+  supplied, the same reports keep their pre-gate answers.
+
+Schema obligations the `REPORT_SCHEMA_VERSION` bump carries:
+
+- `tests/test_review_harness.py::test_report_schema_version_bumped_for_the_out_of_scope_count`
+  — the report says 5 and the counts dict carries the new key.
+- `tests/test_review_harness_e2e.py::test_counts_carry_the_out_of_scope_recall_class`
+  — the end-to-end report's pinned counts include the key and the version is 5.
+
+## 14. Contract coverage audit
+
+The audit is the closure check: a decision or a requirement with no row here
+was dropped by the contract rather than deferred by it.
+
+### 14.1 Decision coverage
+
+| decision | what it settled | sections | implemented in |
+| --- | --- | --- | --- |
+| D-01 scope ring | the searched set is the subject, every degree-bearing blood relative, the blood relatives' recorded spouses and those spouses' recorded parents, over recorded edges rather than the export threshold | 1, 2, 2.1, 5.1 | S02 |
+| D-02 exclusion semantics, amended | everything else is hard-excluded from search; an out-of-scope person keeps a node, row facts and a source note; an explicit out-of-scope `--search-subject` is refused loudly pre-flight by `crawl.EligibilityRefusalError` with non-zero exit, no request and no artefact; the narrow `--allow-out-of-scope-subject` override runs one terminal direct search and makes `gate_scope` three-valued | 3, 4, 6, 8.1 | S02 gate, S03 certificate |
+| D-03 pop-time gate | the gate re-classifies at pop, the refused entry is retained, never deleted, and there is no separate re-promotion call | 3, 4, 4.1, 4.2 | S02 |
+| D-04 default-on and the D085 memo | `CrawlConfig.blood_eligibility_gate` defaults to true with `--no-blood-eligibility-gate` as the rollback; one `_SCOPE_MEMO` entry keyed on the two existing version counters, no third counter, one entry serving set and counts | 3.2, 5, 5.1, 5.2, 5.3 | S02 |
+| D-05 certificate and recall | five report fields read from the run's `_scope_summary.json` and never re-derived; the gate-state assertion that rejects a `full` certificate; the out-of-scope recall answer class with `REPORT_SCHEMA_VERSION` 4 to 5 and a grep-derived migration checklist | 8, 8.1, 8.2, 8.3, 9, 9.1, 13.3 | S03 |
+| D-06 non-goal | the full-closure warm of order 2x10^5 live POSTs is deliberately unscheduled and reachable only behind the rollback | 10; boundary drafts section 5 | S04 records it |
+| D-07 ambiguity fallback | a bounded one-hop affinal sweep for flagged ancestors under `ambiguity_fallback_max_requests` 96, measured on request deltas so INV-04 wins, with the three completeness statuses | 7, 7.1, 7.2, 7.3, 11.4 | S02, reported in S04 |
+
+### 14.2 Requirement coverage
+
+| requirement | what it demands | sections | implemented in |
+| --- | --- | --- | --- |
+| SCOPE-01 | hard exclusion at the single pop site, over the exact ring of section 2 | 2, 2.1, 3, 3.1, 10 | S02 |
+| SCOPE-02 | default-on with `--no-blood-eligibility-gate` as the field rollback, plus the CLAUDE.md boundary paragraph | 3.2, 10; boundary drafts sections 1 and 3 | S02 code, S04 landing |
+| SCOPE-03 | the byproduct node with its row facts and one source note, never a search slot | 6, 6.1, 6.2 | S02 |
+| SCOPE-04 | the bounded one-hop affinal fallback and the per-ancestor completeness vocabulary | 7, 7.2, 7.3 | S02, completeness report in S04 |
+| CERT-01 | the certificate states its gate state and its scope counts, with the three-valued `gate_scope` | 8, 8.1, 8.2, 8.3 | S03 |
+| DOC-01 | the CLAUDE.md, README and ledger boundary language | boundary drafts sections 1 through 4 | S04 |
+
+### 14.3 Artifact index
+
+Files this contract creates:
+
+- `docs/blood_scope_design_contract/01-SPEC.md` — this contract.
+- `docs/blood_scope_design_contract/01-BOUNDARY-DRAFTS.md` — the six drafts S04
+  lands, each marked as a draft not landed here.
+
+Symbols and vocabulary the contract defines, with the section that defines
+each:
+
+| symbol or vocabulary | defined in |
+| --- | --- |
+| `CrawlConfig.blood_eligibility_gate` (bool, default true) and `--no-blood-eligibility-gate` (`store_false`, `dest="blood_eligibility_gate"`) | 3.2 |
+| `CrawlConfig.ambiguity_fallback_max_requests` (int, default 96) | 3.2, 7.2 |
+| `SearchQueue(..., eligible=...)`, `SearchQueue.excluded_names`, the `__bool__`/`__len__` split and the `IndexError` condition | 3.1 |
+| `TIER_ORDER` with its five labels | 3.1 |
+| `kinship.blood_scope_ids`, `kinship.blood_scope_counts`, `kinship._SCOPE_MEMO`, the memo key `(root_id, topology_version, identity_version)` | 5.1 |
+| `crawl.EligibilityRefusalError` and the `--allow-out-of-scope-subject` override | 3 |
+| `crawl.OUT_OF_SCOPE_NOTE_PREFIX` and the note's prefix, separator and sorted-URL grammar | 6.1 |
+| `crawl.SCOPE_SUMMARY_SUFFIX` (`_scope_summary.json`), `crawl.write_scope_summary`, the six-key `_run_summary.json` payload left unextended | 3.3 |
+| the nine scope-artefact keys in fixed order: `gate_scope`, `blood`, `affinal`, `in_law_parents`, `total`, `excluded_candidates`, `byproduct_notes`, `fallback_searches`, `fallback_cap` | 3.3 |
+| the gate-state vocabulary `gated`, `gated-override`, `full` | 3.2, 3.3 |
+| the five certificate fields `gate_scope`, `scope_blood`, `scope_affinal`, `scope_in_law_parents`, `scope_total` and the `_ALLOWED_FIELDS` allowlist | 8.1, 8.2 |
+| the certificate producer `scripts/reexport_cache_only.py::_build_report` and the `--report-json` write path | 8.3 |
+| `review_harness.STATUS_OUT_OF_SCOPE`, `review_harness.REASON_OUT_OF_SCOPE`, the `recall_out_of_scope` count and `REPORT_SCHEMA_VERSION` | 9.1 |
+| the completeness vocabulary `parent-pair-cited`, `searched-exhaustively`, `still-ambiguous-after-fallback` | 7.3 |
+| the certificate contract test `tests/test_m092_zero_miss_certificate.py` and the new `tests/test_recall_scope_answer.py` | 13.3 |
+
+This contract is the Phase 2 implementation's only input and the Phase 3
+certificate's only definition of scope, so a change to any section is a phase
+re-plan, not an implementation choice.
+
