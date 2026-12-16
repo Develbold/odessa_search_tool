@@ -77,6 +77,13 @@ def snapshot_extraction(
     an export, so the collection is always dropped from the snapshot; the
     byte-stable extraction contract stays exactly the exported facts it
     has always pinned.
+
+    ``PersonFact.origin_birth_place`` (M094/S01 T01) is the death
+    register's stated origin ("Poland") read from its Birthplace/Born
+    column -- an additive optional field on the ``death_context``
+    contract: omitted while None, so every pre-T01 golden entry keeps its
+    exact bytes and the key appears only on a death row that actually
+    states an origin.
     """
     result = extract_relatives(document_text, subject_given, subject_surname, document_url)
     payload = asdict(result)
@@ -96,6 +103,11 @@ def snapshot_extraction(
         # every pre-year golden entry keeps its exact bytes.
         if fact.get("emigration_year") is None:
             fact.pop("emigration_year", None)
+        # M094/S01 T01: the death register's stated origin is additive too:
+        # omitted while None, so every pre-T01 golden entry keeps its exact
+        # bytes and the key appears only on a death row that states one.
+        if fact.get("origin_birth_place") is None:
+            fact.pop("origin_birth_place", None)
         # M060/S02: ``row_name_is_fact_subject`` is crawl ROUTING metadata
         # (which cell of the row named this fact's person), not an
         # extraction fact: it never reaches an export and must not churn

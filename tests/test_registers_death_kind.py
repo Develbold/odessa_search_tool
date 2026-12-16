@@ -50,6 +50,7 @@ from odessa_tool.registers import (
     _derive_record_kind,
     _find_header,
     _parse_rows,
+    _roles,
     register_candidates,
 )
 
@@ -330,6 +331,76 @@ def test_death_register_birthplace_column_does_not_enter_death_place():
     assert deceased.death_place == "Arzis"
     for r in rows:
         assert r.death_place == "Arzis", r
+
+
+def test_death_register_birthplace_column_parses_as_origin_place():
+    """M094/S01 T01: the death register's "Pge Birthplace" column is the
+    deceased's ORIGIN, read into ``_Row.origin_place`` with the page peeled
+    off (never into ``birth_place`` -- a death row states no birth data)."""
+    rows = _parse_rows(DEATH_BIRTHPLACE_DOC)
+    assert rows
+    assert all(r.origin_place == "Arzis" for r in rows), [r.origin_place for r in rows]
+    assert all(r.birth_year is None and r.birth_place is None for r in rows)
+
+
+def test_death_register_origin_round_trips_row_to_person_fact():
+    """The emitted death fact carries the origin as ``origin_birth_place``
+    and cites the row under ``birth_place`` (R015: the row is the evidence),
+    while the fact's own birth slot stays None (record-kind honesty)."""
+    result = register_candidates(DEATH_BIRTHPLACE_DOC, "Friedrich", "Weber", _DEATH_REGISTER_URL)
+    deceased = next(f for f in result.person_facts if f.is_subject)
+    assert deceased.origin_birth_place == "Arzis"
+    assert deceased.birth_place is None
+    assert deceased.death_place == "Arzis"
+    assert deceased.evidence["birth_place"] == deceased.evidence["death_place"]
+    # Parent-cell facts are not the row's own mention and carry no origin.
+    assert all(
+        f.origin_birth_place is None
+        for f in result.person_facts if not f.is_subject
+    )
+
+
+def test_death_register_without_a_birthplace_column_has_no_origin():
+    """A death register with no Birthplace/Born column yields origin None at
+    the row and the fact -- every existing death row is unchanged."""
+    rows = _parse_rows(DEATH_REGISTER_DOC)
+    assert rows and all(r.origin_place is None for r in rows)
+    result = register_candidates(DEATH_REGISTER_DOC, "Friedrich", "Weber", _DEATH_REGISTER_URL)
+    assert all(f.origin_birth_place is None for f in result.person_facts)
+    assert set(next(f for f in result.person_facts if f.is_subject).evidence) == {
+        "death_year", "death_place",
+    }
+
+
+def test_birth_kind_keeps_birthplace_label_as_a_when_column():
+    """Death-kind-only: retitled as a birth register, the same "Pge
+    Birthplace" column stays a when-column (the pre-T01 parse, byte for
+    byte) and no origin is read."""
+    doc = _retitled(DEATH_BIRTHPLACE_DOC, "Neu Arcis Birth Records, 1861-1880 (R. Vennhaus)")
+    rows = _parse_rows(doc)
+    assert rows and all(r.origin_place is None for r in rows)
+    assert all(r.birth_year is not None and r.birth_place is not None for r in rows)
+
+
+def test_born_label_is_an_origin_role_only_for_death_kind():
+    """The "Birthplace" spelling stays a when-column on a birth register
+    (byte-identical), while the "Born"/"Pge Born" spelling maps to the
+    death-kind origin role and to nothing on a birth register -- exactly as
+    before T01."""
+    birthplace = ["Last, First", "Date", "Year Place", "Father", "Mother", "Birthplace"]
+    death = _roles(birthplace, "death")
+    assert death is not None and death.get("origin") == 5
+    assert 5 not in death["when"]
+    birth = _roles(birthplace, "birth")
+    assert birth is not None and "origin" not in birth
+    assert 5 in birth["when"]
+
+    born = ["Last, First", "Date", "Year Place", "Father", "Mother", "Pge Born"]
+    death = _roles(born, "death")
+    assert death is not None and death.get("origin") == 5
+    assert 5 not in death["when"]
+    birth = _roles(born, "birth")
+    assert birth is not None and "origin" not in birth
 
 
 def test_death_kind_candidates_emit_death_facts_with_no_birth_data_and_context_free_pcfs():

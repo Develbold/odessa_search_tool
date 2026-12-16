@@ -496,6 +496,28 @@ def _is_when_label(low: str, kind: str | None) -> bool:
     return any(w in low for w in ("date", "year", "place", "village"))
 
 
+# "Pge Birthplace" is ONE header token (the single-space token boundary
+# fused the register page onto the origin label), so its data band carries
+# the page ahead of the place. The page is provenance, never part of the
+# origin.
+_ORIGIN_PAGE_LABEL_RE = re.compile(r"\b(?:pge|page|pg)\b")
+
+
+def _death_origin_cell(field: str, label: str) -> str | None:
+    """The deceased's stated origin from a death register's Birthplace/Born
+    column, with a provenance-fused register page peeled off.
+
+    A plain "Birthplace" column is read whole; a "Pge Birthplace" column
+    (M094/S01 T01, the real arc186db.txt geometry) drops its leading page
+    number ("14  Poland" -> "Poland") so the origin can be compared as a
+    place instead of as page-plus-place.
+    """
+    cell = field.strip()
+    if _ORIGIN_PAGE_LABEL_RE.search(label):
+        cell = re.sub(r"^\s*\d+\s+", "", cell, count=1).strip()
+    return cell or None
+
+
 _PAREN_QUALIFIER_RE = re.compile(r"\([^)]*\)")
 
 
@@ -537,6 +559,13 @@ def _roles(labels: list[str], kind: str | None = None) -> dict[str, object] | No
     composition itself is ``_compose_mother_cell`` below, driven by those
     labels; the first column stays ``roles["mother"]`` so every existing
     single-mother-column document is unchanged.
+
+    ``roles["origin"]`` (M094/S01 T01) is set only on a death-kind register
+    for a column naming the person's own birth origin ("Birthplace",
+    "Birth Place", "Born"); ``roles["origin_label"]`` rides along so the
+    cell reader can peel a provenance-fused register page off the band. On
+    a birth/baptism register those labels stay when-columns, exactly as
+    before.
     """
     roles: dict[str, object] = {}
     when: list[int] = []
@@ -553,6 +582,22 @@ def _roles(labels: list[str], kind: str | None = None) -> dict[str, object] | No
             mother_cols.append((i, low))
         elif "last" in low or "name" in low:
             roles.setdefault("name", i)
+        elif kind == _KIND_DEATH and (
+            "birth" in low or "born" in low
+        ) and ("place" in low or re.search(r"\bborn\b", low)):
+            # M094/S01 T01: the columnar death register's "Birthplace"/
+            # "Born" column names the DECEASED's origin, not the event
+            # place. It is the positive corroboration signal a dated death
+            # row needs before it may attach to a same-named identity.
+            # Deliberately death-kind only: in a birth/baptism register the
+            # same labels describe the event and stay when-columns,
+            # byte-identical to the pre-T01 parse.
+            if "origin" not in roles:
+                roles["origin"] = i
+                # The label rides along so the cell reader can tell a
+                # provenance-fused "Pge Birthplace" band (page number
+                # ahead of the place) from a plain "Birthplace" one.
+                roles["origin_label"] = low
         elif _is_when_label(low, kind):
             when.append(i)
         elif "child" in low:
@@ -755,6 +800,13 @@ class _Row:
     # both birth_place and death_place and carries the verbatim remark here.
     death_context: DeathContext | None = None
     death_context_remark: str | None = None
+    # M094/S01 T01: the "Birthplace"/"Born" column of a death-kind
+    # register states the deceased's ORIGIN (e.g. "Poland"), not the death
+    # event place. Kept separate from ``death_place`` so a consumer can use
+    # it as positive corroboration when attributing the death. None for
+    # every birth-/baptism-kind row and for every death register without
+    # that column, so existing rows are unchanged.
+    origin_place: str | None = None
 
     def father_name(self) -> str | None:
         """The father's full name, or None when the row cannot say it.
@@ -918,6 +970,14 @@ def _parse_rows(text: str) -> list[_Row]:
                 place = None
         mother = fields[int(roles["mother"])]
         composed_mother = _compose_mother_cell(fields, mother_cols)
+        origin_index = roles.get("origin")
+        origin_place = (
+            _death_origin_cell(
+                fields[int(origin_index)], str(roles.get("origin_label", "")),
+            )
+            if origin_index is not None and int(origin_index) < len(fields)
+            else None
+        )
         rows.append(_Row(
             surname=name.group(1).strip(), given=name.group(2).strip(),
             birth_year=None if death_rows else date,
@@ -932,6 +992,7 @@ def _parse_rows(text: str) -> list[_Row]:
             death_place=place if death_rows else None,
             death_context=death_context,
             death_context_remark=death_context_remark,
+            origin_place=origin_place or None,
         ))
     # The kind decision is a per-DOCUMENT fact; logging it here (inside the
     # text-memoized body) gives exactly-one line per document at zero
@@ -2563,6 +2624,13 @@ def register_candidates(
             for field_name in ("birth_year", "birth_place", "death_year", "death_place")
             if getattr(row, field_name)
         }
+        if row.origin_place:
+            # M094/S01 T01: the origin column is stated by the same row, so
+            # the row is its evidence (R015). It is cited under
+            # ``birth_place`` because that is what the column means, while
+            # ``birth_place`` itself stays None -- a death row states no
+            # birth data of its own (T03 record-kind honesty).
+            subject_evidence["birth_place"] = row.raw
         if row.death_context is not None:
             subject_evidence["death_context"] = row.death_context_remark or row.raw
         # T03 item 2/3: a death-kind row states no birth data of its own
@@ -2580,6 +2648,7 @@ def register_candidates(
             context_birth_year=ctx_year, context_birth_place=ctx_place,
             identity_source="parent-pair" if suffix else None,
             death_context=row.death_context,
+            origin_birth_place=row.origin_place,
         ))
         if split_by_parents:
             if suffix is None:

@@ -1648,6 +1648,15 @@ class PersonFact:
     # ``evidence["emigration_year"]``. None for the whole-cell "to Canada"
     # shape, which states no year.
     emigration_year: str | None = None
+    # M094/S01 T01: the deceased's stated ORIGIN ("Poland") from a
+    # death-kind register's "Birthplace"/"Born" column. It is deliberately
+    # NOT ``birth_place`` -- a death row states no birth data of its own
+    # (T03 record-kind honesty) -- and is cited through
+    # ``evidence["birth_place"]`` because the same row states it. Crawl-side
+    # death attribution reads it as positive corroboration. None for every
+    # fact built without an origin column, so existing construction sites
+    # are unchanged.
+    origin_birth_place: str | None = None
 
 
 @dataclass
