@@ -2369,8 +2369,56 @@ def _fact_source_names_another_person(
 # why, never a name, place or document text (INV-05's review discipline).
 DEATH_ACTION_ROUTE = "route-death"
 DEATH_ACTION_WITHHOLD = "withhold-death"
+DEATH_ACTION_KEEP = "keep-death"
 DEATH_REASON_ROUTE = "origin-matches-other-identity"
 DEATH_REASON_NO_CORROBORATION = "no-corroboration"
+DEATH_REASON_SAME_YEAR_INFANT_FOLD = "same-year-infant-fold"
+
+
+def _same_year_infant_fold_partner(
+    person: Person,
+    death_year: str | None,
+    corroborating: "list[Person]",
+) -> Person | None:
+    """The same-named identity the post-crawl birth/death fold can pair
+    with this death row, or None (M094/S02 T02).
+
+    A dated death row that SEVERAL same-named identities corroborate is
+    ambiguous for name attribution, and withholding it is right for the
+    adult classes (the elder/son pair, the 1973 Portland row). It is wrong
+    for the same-named infant siblings of one couple: the death register's
+    origin column names the same village every infant of the family was
+    born in, so both births corroborate the row, while the record itself
+    says which infant died -- the one born in that calendar year, on or
+    before the stated death at day resolution. That is exactly the
+    arithmetic ``PersonGraph._link_child_birth_death_records`` folds by, so
+    withholding the row here would delete the only statement of the death
+    before the fold can pair it (the measured vanished-Johann shape).
+
+    Deliberately narrow, and in the fold's own vocabulary only (INV-02: no
+    similarity, no tolerance): the resolved identity must state no birth
+    data of its own (it is the b-less death identity the fold consumes), the
+    death must parse, and the candidate must state a birth year, no death,
+    the SAME calendar year, and a birth not after the death at day
+    resolution. Any other shape -- a birth in another year, an identity that
+    already states a death, an unparseable date -- returns None and keeps
+    the strict ``no-corroboration`` withhold exactly as before.
+    """
+    if person.birth_year or person.birth_place:
+        return None
+    death = sanity.parse_date(death_year)
+    if death is None:
+        return None
+    for candidate in corroborating:
+        if candidate.death_year or not candidate.birth_year:
+            continue
+        birth = sanity.parse_date(candidate.birth_year)
+        if birth is None or birth.year != death.year:
+            continue
+        if birth.approx_day_number() > death.approx_day_number():
+            continue
+        return candidate
+    return None
 
 
 def _document_parent_cell_names(
@@ -3764,19 +3812,41 @@ def process_search_hit(
                     # INV-03 note; the death fields are never merged onto a
                     # name match.
                     #
+                    # M094/S02 T02: unless the row is a same-named infant's
+                    # death in the calendar year of one of the identities it
+                    # corroborates. That is not an ambiguity the name cannot
+                    # resolve; it is exactly the pairing the post-crawl
+                    # birth/death fold makes by date, so the death is kept on
+                    # the identity it resolved to (the b-less death identity
+                    # ``_link_child_birth_death_records`` consumes) instead of
+                    # being withheld to nothing -- the vanished-Johann shape.
+                    #
                     # Crawl-order caveat: when the corroborated identity has
                     # not been minted yet at attribution time, this withholding
                     # cannot route; the post-crawl
                     # ``_reassign_impossible_death_events`` (which consults the
                     # death's origin once recorded) is the order-independent
                     # backstop for the same shape.
-                    death_withheld = True
-                    death_target = fact_person
-                    logger.debug(
-                        "[death-attribution] action=%s reason=%s person=%s",
-                        DEATH_ACTION_WITHHOLD, DEATH_REASON_NO_CORROBORATION,
-                        fact_person.id,
+                    fold_partner = _same_year_infant_fold_partner(
+                        fact_person, pf.death_year, corroborating,
                     )
+                    if fold_partner is not None:
+                        death_target = fact_person
+                        logger.debug(
+                            "[death-attribution] action=%s reason=%s "
+                            "person=%s target=%s",
+                            DEATH_ACTION_KEEP,
+                            DEATH_REASON_SAME_YEAR_INFANT_FOLD,
+                            fact_person.id, fold_partner.id,
+                        )
+                    else:
+                        death_withheld = True
+                        death_target = fact_person
+                        logger.debug(
+                            "[death-attribution] action=%s reason=%s person=%s",
+                            DEATH_ACTION_WITHHOLD, DEATH_REASON_NO_CORROBORATION,
+                            fact_person.id,
+                        )
         # M060/S03 (T02): remember what the document's own subject row
         # resolved to (identity machinery above: same-sheet suffix,
         # exact-suffix rejoin, degenerate same-name rule). Recorded after the

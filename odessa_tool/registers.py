@@ -2069,6 +2069,139 @@ def _pair_suffix(scoped: tuple[str, str, str | None]) -> str:
     return f"register-parents {father} {mother} @ {place}"
 
 
+@lru_cache(maxsize=1024)
+def _same_pair_sibling_suffixes(
+    document_text: str,
+) -> frozenset[tuple[tuple[str, str], str, str]]:
+    """Which register rows a document states beside another row of the
+    SAME name and the SAME parent pair under a DIFFERENT stated year
+    (M094/S02).
+
+    The reused-given-name shape -- an infant who died and a later child
+    named after them -- gives both rows one father and one mother cell, so
+    the parent-pair split cannot tell them apart and both would collapse
+    onto one identity, silently discarding the later child's own event.
+    The family-sheet path already disambiguates exactly this shape by the
+    row's own stated date (``extraction._collision_suffix_for``, M050/S02);
+    this is the register form of the same rule, keyed on the row's own
+    stated year and compared with exact year arithmetic only (INV-02: no
+    similarity, no tolerance).
+
+    Membership is keyed on the raw spelling pair (normalized given and
+    surname) plus the unscoped parent-pair suffix plus the extracted year,
+    so a variant spelling of a name can never contribute a split -- the
+    sheet rule it mirrors is exact-spelling too. Rows that state no year
+    (an undated row) contribute nothing and are never split by this signal.
+    """
+    marked: set[tuple[tuple[str, str], str, str]] = set()
+    for rows in _identity_index(document_text).values():
+        by_pair: dict[str, list[tuple[_Row, str]]] = {}
+        for row in rows:
+            pair_suffix = _parent_pair_suffix(row)
+            if pair_suffix is None:
+                continue
+            year_match = _YEAR_RE.search(row.birth_year or row.death_year or "")
+            if year_match is None:
+                continue
+            by_pair.setdefault(pair_suffix, []).append((row, year_match.group(1)))
+        for pair_suffix, entries in by_pair.items():
+            if len({year for _row, year in entries}) < 2:
+                # One stated year for this name + pair is one event (or one
+                # row restated): nothing to split on.
+                continue
+            for row, year in entries:
+                marked.add(
+                    ((normalize_name(row.given), normalize_name(row.surname)),
+                     pair_suffix, year)
+                )
+    return frozenset(marked)
+
+
+def _row_names_its_own_parent(row: _Row) -> bool:
+    """Does either of this row's parent cells name the row's own canonical
+    person (M080/S03's degenerate same-name row)?
+
+    Compared on the machinery's normalized name vocabulary (INV-02: exact
+    equality of the normalized parts, no similarity): a register cell writing
+    the child's own given and family name as its Father/Mother cell is the
+    record itself saying one person is its own parent, which the crawl's
+    degenerate rule splits onto ``distinct-from-{parent}``.
+    """
+    own_given = normalize_name(row.given)
+    own_surname = normalize_name(row.surname)
+    if not (own_given and own_surname):
+        return False
+    for cell in (row.father_name(), row.mother_name()):
+        if not cell:
+            continue
+        parts = cell.split()
+        if len(parts) < 2:
+            continue
+        if (
+            normalize_name(parts[0]) == own_given
+            and normalize_name(parts[-1]) == own_surname
+        ):
+            return True
+    return False
+
+
+def _row_event_identity_suffix(row: _Row, document_text: str) -> str | None:
+    """The identity suffix this register row's OWN facts take (M094/S02).
+
+    A row's person fact, its parent-cell edges and the ``register_child``
+    candidate derived from it must all resolve to the SAME child identity,
+    or the record splits its own evidence across a name-default fragment and
+    a phantom family. Two cases:
+
+    * a row that states no birth data (every death-kind row) is the
+      date-less child mention the parent cells describe, so the row's parent
+      pair is its endpoint identity whenever this document states several
+      rows of that name -- the pre-existing M050/S03 rule, extended here to
+      the row's own fact so the death it states lands on the identity its
+      parent cells build. A lone same-named row keeps the historical
+      name-default routing: there is no ambiguity for the pair to resolve,
+      and naming the default identity is what keeps its own row's data on
+      the person the crawl already resolved;
+    * a row whose name is stated beside another row of the same name and
+      parent pair under a different year (``_same_pair_sibling_suffixes``)
+      adds its own stated year, so each same-named child keeps its own
+      identity (exact year arithmetic, INV-02).
+
+    None when the row's parent pair does not resolve, and None when the row
+    names one canonical person on both sides of its own parent-child fact --
+    that collapse belongs to the crawl's degenerate same-name rule, which
+    mints its ``distinct-from-{parent}`` identity and marks the row as its
+    own mention; a shared parent-pair key here would mint a second,
+    unrelated fragment beside it instead.
+    """
+    if _row_names_its_own_parent(row):
+        return None
+    pair_suffix = _parent_pair_suffix(row)
+    if pair_suffix is None:
+        return None
+    same_name_rows = _identity_index(document_text).get(
+        _identity(row.given, row.surname), (),
+    )
+    if len(same_name_rows) < 2:
+        return None
+    year_match = _YEAR_RE.search(row.birth_year or row.death_year or "")
+    if year_match is not None:
+        marked_key = (
+            (normalize_name(row.given), normalize_name(row.surname)),
+            pair_suffix,
+            year_match.group(1),
+        )
+        if marked_key in _same_pair_sibling_suffixes(document_text):
+            # The row's own year, canonicalized by the graph exactly like a
+            # family sheet's same-named-sibling suffix (M050/S02), so the two
+            # documents' statements of one child land on ONE identity rather
+            # than a pair-keyed and a year-keyed fragment beside each other.
+            return year_match.group(1)
+    if row.birth_year is None:
+        return pair_suffix
+    return None
+
+
 @lru_cache(maxsize=1)
 def _variants():
     """The spelling-variant table, read once per process rather than once
@@ -2641,12 +2774,27 @@ def register_candidates(
         if row.birth_year is None and row.birth_place is None:
             ctx_year, ctx_place = _record_context(row.given, row.surname)
         suffix = _scoped_pair_suffix(row) if split_by_parents else None
+        # M094/S02: a row that states no birth data of its own (every
+        # death-kind row, and an undated birth-kind one) is the date-less
+        # child mention the parent-cell facts below already tag with the
+        # row's own parent pair (M050/S03), so the row's OWN fact takes the
+        # same endpoint identity. The death this row states then lands on
+        # the identity its Father/Mother cells build -- one b-less death
+        # identity carrying the record's father edge, which the post-crawl
+        # birth/death fold consumes into the infant's birth identity --
+        # instead of a second name-default fragment beside a phantom family.
+        # A same-named sibling of one parent pair (the reused given name)
+        # takes the same suffix with its own stated year, so each child's
+        # event stays its own identity. A dated row of an ordinary family
+        # keeps the historical default routing exactly: its own birth data is
+        # the identity signal, not its parent pair.
+        person_suffix = suffix or _row_event_identity_suffix(row, document_text)
         result.person_facts.append(PersonFact(
             full_name, row.birth_year, row.birth_place, row.death_year, row.death_place,
-            None, suffix, True,
+            None, person_suffix, True,
             document_url=document_url, evidence=subject_evidence,
             context_birth_year=ctx_year, context_birth_place=ctx_place,
-            identity_source="parent-pair" if suffix else None,
+            identity_source="parent-pair" if person_suffix else None,
             death_context=row.death_context,
             origin_birth_place=row.origin_place,
         ))
@@ -2690,7 +2838,9 @@ def register_candidates(
                 evidence_note=evidence_note,
                 # S02: the child side routes to the same parent-pair-split
                 # identity as the row's own PersonFact above.
-                child_identity_suffix=suffix,
+                child_identity_suffix=suffix or _row_event_identity_suffix(
+                    row, document_text,
+                ),
                 child_identity_source="parent-pair" if suffix else None,
                 # T03: the child side IS this row's own mention, so a row
                 # that states no birth data (death-kind or undated) takes
@@ -3150,9 +3300,7 @@ def register_candidates(
         # identity signal is the CHILD's own stated data (a birth-kind row
         # states it; the candidate carries it), and the child derivation is
         # deliberately not scoped by the sibling ambiguity guard.
-        child_identity_suffix = (
-            _parent_pair_suffix(child_row) if child_row.birth_year is None else None
-        )
+        child_identity_suffix = _row_event_identity_suffix(child_row, document_text)
         result.candidates.append(RelationCandidate(
             raw_name=child_name,
             relation_type="parent-child",
