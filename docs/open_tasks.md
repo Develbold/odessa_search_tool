@@ -13273,3 +13273,160 @@ invariant -- merging real people is worse than leaving duplicates for a human to
 merge); category pruning to parent-pair-carrying formats and name-form pruning
 (a future milestone); and raising the kinship degree horizon (separate engine
 work, KIN-01). The gate changes none of the three.
+
+## 116. M094/S04 measured record: the death-row attribution fixes verified on a clean cache-only re-export (2026-12-16)
+
+This section records the M094 validation measurement: one clean cache-only
+re-export of the pinned review subject, the extended replay verifier's single
+SC1+SC2 verdict over that export, the section-by-section anomaly-scan diff
+against the pre-milestone baseline, and the semantic GEDCOM accounting. Counts,
+xrefs, dates, section letters and field names only -- no subject, person, place,
+URL or document text (INV-05). The instruments are tracked:
+`scripts/s01_death_row_replay_verify.py` (extended in S04/T01 to assert the
+infant-fold/family shape) and `scripts/s04_anomaly_scan.py` (S04/T03, the
+tracked reconstruction of the deleted one-off anomaly generator). Every export
+and report the measurement reads is gitignored operator state.
+
+**Replay recipe (cold-pickable).** `scripts/reexport_cache_only.py` with
+`--gedcom-export-all --max-docs-per-person 10 --max-tree-search-depth 1
+--max-generations 5 --max-requests 5000 --on-miss abort` into a fresh gitignored
+output dir; a cache miss is discovered with `--on-miss empty404 --record-misses`
+and healed politely by `scripts/warm_cache_misses.py --delay 1.0` (never faster),
+then the replay is re-run clean. The S02 infant fold mints new descendant-tier
+search subjects, so this milestone's replay needed one such top-up (31 recorded
+misses, 31 healed, 0 http errors) before it was clean. The measurement run:
+`cache_hits=11648 cache_misses=0 live_requests=0
+degraded=false aborted=false`, 4,040,355-byte export, 317 s.
+
+**The measured verdict** (one name-free line, the extended verifier over the
+re-export):
+
+```
+verdict=pass younger=@I392@ younger_deat_lines=0 elder=@I345@ elder_deat_lines=7
+corroboration_note=yes individuals=427 families=94 infants=4 infant_deat=4
+b_less_deat=3 phantom_b_less=0 father_only_infant_fams=0
+cache_hits=11648 cache_misses=0 live_requests=0
+```
+
+Reading: the identity born 15 May 1844 carries **zero** death lines; the
+identity born 1809 carries the 28 Dec 1864 death with a name-free corroboration
+note; all four pinned sibling infants export exactly once with both `BIRT` and
+`DEAT`; the foldable b-less death-only phantom class is empty
+(`phantom_b_less=0`); and no father-only family holds an infant
+(`father_only_infant_fams=0`). The verifier's `b_less_deat=3` are pre-existing,
+non-foldable death-only identities outside the fold window -- the contract
+asserts the foldable class (see 116.1), not zero b-less individuals overall.
+
+**The four defects and their fixes** (the anomaly review's "Defect set
+derived", each with the slice that fixed it and the measured after-shape):
+
+| # | defect (pre-fix shape, name-free) | fix (slice) | measured after |
+| --- | --- | --- | --- |
+| (a) | A death-kind row minted a parent-child family: a father-and-two-children family with no `WIFE` under the b.1844 identity, holding two b-less death-only infants, while the extraction's own grandmother note refused only the mother **edge** and not the family | S02 family suppression (the row's mother cell contradicts the family's recorded mother) | two-child father-only families under that identity `1 -> 0`; `father_only_infant_fams=0`; the single-child father-only family that remains belongs to a real, newly reached son and is reported, never asserted away |
+| (b) | Birth+death identities split: every dead infant exported **twice** -- one identity with `BIRT` and one b-less `DEAT`-only phantom -- and two of the four sibling infant deaths were absent from the export entirely (three different outcomes for one row class) | S02 fold (crawl-time coordination + widened post-crawl child birth/death fold) | four pinned infants each export exactly once with `BIRT`+`DEAT` (`4/4`); `phantom_b_less=0`; `infant_deat=4` |
+| (c) | Same-named dated death rows merged onto a candidate identity by bare name: a 1864 death row whose birthplace cell names a different origin attached to the b.1844 identity, with a 1973 same-named row sitting inside the same `DEAT` event (an age-129 impossibility) | S01 three-channel corroboration predicate (birthplace/origin cell, stated birth data, parent-cell identity); on refusal the death stays unattributed with the INV-03 note and lands on a parent-pair-suffixed identity instead | the b.1844 identity carries a `DEAT` in the baseline and **none** in the re-export (`1 -> 0`); a b.1809 identity carries the 28 Dec 1864 death (`1` member) with the name-free corroboration note; no 1864/1973 marker survives on the younger identity |
+| (d) | No chronology gate covered "a parent's recorded death before the child's birth" (the pre-existing gates compare birth years only), so the ten children born after their parent's recorded death shipped silently | S03 death-before-birth gate (INV-03 shape: withhold the candidate on both endpoints, one name-free ledger line) | children of the b.1844 parent born after its recorded death `10 -> 0` |
+
+**Section-by-section anomaly-scan diff** (pre-milestone export `INDI=123
+FAM=25` -> re-export `INDI=427 FAM=94`). Buckets: `shared` (same identity
+anchor present in both), `dropped` (an instance gone, all participants survive),
+`gone` (a participant vanished), `new_instance` (all participants already
+existed in the baseline), `new` (a participant was newly reached).
+
+| section | base | after | shared | dropped | gone | new_instance | new |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A (DEAT-bearing individuals) | 25 | 87 | 18 | 2 | 5 | 5 | 64 |
+| B (child born before the marriage) | 5 | 3 | 1 | 0 | 4 | 0 | 2 |
+| C (child born after a parent's death) | 10 | 1 | 0 | 10 | 0 | 0 | 1 |
+| D (same `_STID` twice) | 2 | 17 | 1 | 1 | 0 | 1 | 15 |
+| D2 (same name+birth+place twice) | 2 | 14 | 1 | 1 | 0 | 1 | 12 |
+| E (father-only family) | 3 | 14 | 1 | 1 | 1 | 1 | 12 |
+| F (spouse-prior-marriage household child) | 5 | 3 | 1 | 0 | 4 | 0 | 2 |
+| G (no `FAMC`/`FAMS`) | 19 | 78 | 19 | 0 | 0 | 3 | 53 |
+
+**What the diff says.** The five intended-delta checks all pass
+(`--assert-intended`, exit 0): A younger death removed (`1 -> 0`), A elder death
+added (`1`, carrying 28 Dec 1864), C impossible children cleared (`10 -> 0`), E
+phantom father-only family gone (`1 -> 0`), A infant deaths attached (`4/4`).
+The two classes the milestone must not grow add **no instance** (B and F
+`new_instance=0`). The raw per-section totals do rise because the re-export
+holds 304 more `INDI` records than the baseline (319 added records carry an
+identity the baseline never held); the meaningful comparison is
+over the pre-existing population:
+
+- D `+1` / D2 `+1`: one identity (birth 5 Mar 1868) is exported twice with the
+  same `_STID` under two parent families, one of them mother-only and taken from
+  a register row only the re-export reached. The baseline already carried two
+  such same-`_STID` pairs -- the pre-existing duplicate-export behaviour, newly
+  triggered, not a new class.
+- E `+1`: a father-only family links a pre-existing father (b. 6 Jul 1856) to a
+  pre-existing son (b. 1885) because the mother link exists only in the prose of
+  a newly reached register row.
+- G `+3`: three children (births 10 Dec 1921, 8 Apr 1923, 8 Oct 1925) had a
+  `FAMC` in the baseline; their family's father identity is absent from the
+  re-export, so the pointers are withheld and they appear edgeless -- the INV-03
+  shape (the person keeps a node, the edge is rejected). The same cause explains
+  one of the three FAM `CHIL` deltas.
+
+**Semantic GEDCOM accounting** (`odessa_tool.gedcom_diff.diff_gedcom`, rendered
+name-free; the CLI wrapper's human and `--json` outputs embed person names, so
+the library function `scripts/gedcom_diff.py` wraps is what this measurement
+records). `INDI`: 332 added / 28 removed / 81 changed, partitioning as 332 =
+319 records whose identity is absent from the baseline (newly reached) + 13
+whose identity pre-existed (7 of them the intended fact rewrites, since
+rewriting `DEAT` re-hashes the content-derived `_STID` into a remove+add pair,
+plus duplicate-context records); 28 = 15 lost identities + 13 surviving
+identities. `FAM`: 77 added / 8 removed / 9 changed. Changed tags on the 81
+shared `INDI` records: `CONC` 35, `CONT` 36, `DATA` 9, `NOTE` 20, `PAGE` 9,
+`SOUR` 68, `TEXT` 9, `_DEGREE` 3, `_KINSHIP_TYPE` 3, `_REMOVAL` 3 -- and
+**zero fact tags**: no `NAME`/`BIRT`/`DEAT`/`SEX` changed on any shared record.
+The seven intended identity rewrites are the only fact-level rewrites in the
+whole re-export (anchors 15 May 1844, 19 Mar 1865, 20 Aug 1868 and the four
+infant birth dates). FAM changed tags: `CHIL` 3, `CONC` 4, `CONT` 4, `NOTE` 3,
+`SOUR` 5, again zero fact tags; the three `CHIL` deltas are two children removed
+from a shared couple family (one lost identity plus one duplicate child record
+collapsed), a `CHIL` ordering-only change, and three children removed from a
+single-parent family (the G cause above).
+
+**README/CLAUDE flag-row assessment.** M094 added **no** CLI flag, no
+`CrawlConfig` knob and no rollback switch: `odessa_tool/cli.py` and
+`odessa_tool/config.py` are untouched across the milestone (the diff reaches
+`crawl.py`, `extraction.py`, `graph.py`, `kinship.py`, `models.py`,
+`registers.py`, `review_harness.py`, `search_order.py` and the two scripts). The
+three guards are default-on internal correctness fixes: the S01 corroboration
+predicate only decides which identity a dated death row attaches to, the S02
+fold/suppression only decides whether a death row becomes a second identity or a
+second family, and the S03 gate only withholds an impossible candidate on both
+endpoints. The user-facing export outcome *does* change (death attribution, one
+identity per infant, withheld impossible children), but both README's and
+CLAUDE's tables track behaviour that has a **rollback switch**, and adding a row
+for a guard with no switch would misrepresent it as toggleable. No row in
+`README.md` and no flag/prose row in `CLAUDE.md` was therefore changed; this
+assessment is the recorded confirmation, not a silent omission.
+
+**Companion closeout.** The gitignored operator review file for the pinned
+subject carries the matching `Closeout (M094/S04)` section: item 1 (the
+wrong-identity death fusion) is closed with the verified verdict above, and item
+5 (the infant `DEAT` dates) is closed as "the reading was right, the downstream
+defects were the split and the phantom family". Items 2, 3, 4 and 6-7 of that
+review stay open as written; this ledger records only the four defects the
+milestone fixed.
+
+### 116.1 What the measurement does not claim
+
+- `phantom_b_less=0` is the **foldable** class. Three pre-existing b-less
+  death-only identities remain, outside the fold window; this milestone does not
+  reclassify them and nothing here asserts zero b-less individuals overall.
+- `--require-unchanged` is a measurement mode, not a pass/fail gate: on the real
+  corpus it exits 1 for D/D2/E/G by design, and the new-instance attribution
+  above is the reading, not the raw totals.
+- The scanner's G detail counts `NOTE`/`CONT` lines, a different metric from the
+  operator report's "candidate-bearing note lines"; member counts match, per-line
+  detail does not.
+- No gated-run certificate is claimed. The clean replay reports
+  `cache_misses=0`/`live_requests=0` for the measured recipe only; a different
+  traversal shape needs its own top-up.
+
+Both INV-05 gates were re-run over the new tracked text: watchlist tree scan 0
+hits and the exact full-names tree gate 0 hits (see the T04 summary for the
+commands and counts).
