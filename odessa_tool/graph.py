@@ -5025,6 +5025,11 @@ class PersonGraph:
             # the split does not silently drop what the source stated.
             death_context=original.death_context if inherit_vitals else None,
             death_kind=original.death_kind if inherit_vitals else None,
+            # M094/S01 T03: the death-origin corroboration signal travels
+            # with the death it corroborates (plain field, no statement).
+            death_origin_place=(
+                original.death_origin_place if inherit_vitals else None
+            ),
             # M062/S01: an emigration remark is a stated fact like any other
             # vital; copy it on the same inherit_vitals rule so a split
             # identity does not lose where the document said they went.
@@ -5843,12 +5848,24 @@ class PersonGraph:
         father's 28 Dec 1864 death (a register row names only ``Peter``),
         while the son's own children continue to 1884. A death followed by
         a child born years later is impossible for one person; the parent's
-        recorded origin (``Poland``) matching the death's stated place is the
+        recorded origin (``Poland``) matching the death's ORIGIN is the
         positive statement that the death belongs to that generation. When
         exactly one parent fits and that parent has no conflicting death of
         its own, the death data and its provenance move; otherwise the death
         is left where it is, on its own (already distinct) death-event
-        identity."""
+        identity.
+
+        M094/S01 T03: the comparison consults the death's stated origin
+        (``Person.death_origin_place``, recorded by the crawl's death-row
+        guard from the register's ``Birthplace``/``Born`` column) when one
+        was stated, falling back to ``death_place`` when it was not. The
+        columnar death register states the EVENT place (``Neu Arcis``) and
+        the deceased's ORIGIN (``Poland``) separately, so comparing the
+        event place against the parent's birth place -- the pre-T03 rule --
+        could never fire on the real corpus. The fallback keeps the
+        original synthetic contract (a register without that column, whose
+        event place doubles as the only stated origin, still moves).
+        """
         for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
             if person_id not in self._people:
                 continue
@@ -5864,7 +5881,11 @@ class PersonGraph:
             # The one-year posthumous allowance sanity.py already applies.
             if not any(year > death.year + 1 for year in child_years):
                 continue
-            if not person.death_place:
+            # T03: the death's own stated origin is the positive signal;
+            # a register without the origin column states only the event
+            # place, which then stands in for it (pre-T03 behaviour).
+            death_origin = person.death_origin_place or person.death_place
+            if not death_origin:
                 continue
             candidates: list[str] = []
             for parent_id in self._same_name_parent_candidates(
@@ -5875,7 +5896,7 @@ class PersonGraph:
                     continue
                 if not parent.birth_place:
                     continue
-                if normalize_place(parent.birth_place) != normalize_place(person.death_place):
+                if normalize_place(parent.birth_place) != normalize_place(death_origin):
                     continue
                 parent_death = parse_date(parent.death_year)
                 if parent_death is not None and parent_death.year != death.year:
@@ -5931,9 +5952,9 @@ class PersonGraph:
                 target._set_winner(field_name, adopted.statement_id)
 
     def _transfer_death_facts(self, source_id: str, target_id: str) -> list[str]:
-        """Move a stated death (year, place, context, kind) and everything
-        that cites it from one identity to another, returning the field names
-        moved.
+        """Move a stated death (year, place, context, kind) and its stated
+        origin and everything that cites it from one identity to another,
+        returning the field names moved.
 
         A value already stated on the target is never overwritten (the
         target's own statement wins); the source's field is cleared either
@@ -5948,7 +5969,14 @@ class PersonGraph:
         target = self._people[target_id]
         moved_fields = [
             field
-            for field in ("death_year", "death_place", "death_context", "death_kind")
+            for field in (
+                "death_year", "death_place", "death_context", "death_kind",
+                # M094/S01 T03: the death's stated origin is provenance for
+                # these facts and must travel with them, so a later
+                # order-independent pass compares the DEATH'S origin, not
+                # the event place.
+                "death_origin_place",
+            )
             if getattr(source, field) is not None
         ]
         for field in moved_fields:
@@ -6013,6 +6041,9 @@ class PersonGraph:
             person.fact_provenance.pop(field, None)
         person.death_kind = None
         person.fact_provenance.pop("death_kind", None)
+        # M094/S01 T03: the withheld death's origin was corroboration for a
+        # fact that is no longer here, so it goes with it.
+        person.death_origin_place = None
         self._date_tallies.pop(person_id, None)
         # A death-disagreement note describes a fact that is no longer here.
         person.notes = [
@@ -7843,6 +7874,14 @@ class PersonGraph:
             # death_kind is a plain field beside the derived death_context;
             # it copies first-set like before.
             keeper.death_kind = duplicate.death_kind
+        if (
+            keeper.death_origin_place is None
+            and duplicate.death_origin_place is not None
+        ):
+            # M094/S01 T03: the death's stated origin is corroboration
+            # provenance for the death facts that just moved, so it
+            # follows them across the merge.
+            keeper.death_origin_place = duplicate.death_origin_place
         logger.debug(
             "[statements] action=merge-identity person=%s appended=%d "
             "deduped=%d",

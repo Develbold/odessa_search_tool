@@ -307,6 +307,17 @@ class Person:
     # for a plain death, so existing output is unchanged.  First-wins
     # merge provenance lives in ``fact_provenance`` via crawl.py.
     death_kind: Optional[str] = None
+    # M094/S01 T03: the origin a death register's ``Birthplace``/``Born``
+    # column stated for the death this identity carries (the register's
+    # origin signal, ``PersonFact.origin_birth_place``).  A plain field
+    # beside the derived death vitals, like ``death_kind``: it is
+    # corroboration provenance for the death, not a vital claim of its own,
+    # so it has no statement slot and never reaches an exporter.  It
+    # travels with the death facts (split copy, duplicate merge, the
+    # post-crawl death moves) and is what makes the order-independent
+    # parent-origin backstop able to compare the DEATH'S origin against a
+    # parent's recorded birth place instead of the event place.
+    death_origin_place: Optional[str] = None
     notes: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
     depth_discovered: int = 0
@@ -353,6 +364,7 @@ class Person:
         death_place: Optional[str] = None,
         death_context: Optional[DeathContext] = None,
         death_kind: Optional[str] = None,
+        death_origin_place: Optional[str] = None,
         emigration_destination: Optional[str] = None,
         emigration_year: Optional[str] = None,
         notes: Optional[list[str]] = None,
@@ -368,6 +380,7 @@ class Person:
         self.given_names = set(given_names) if given_names else set()
         self.surnames = set(surnames) if surnames else set()
         self.death_kind = death_kind
+        self.death_origin_place = death_origin_place
         self.notes = list(notes) if notes else []
         self.sources = list(sources) if sources else []
         self.depth_discovered = depth_discovered

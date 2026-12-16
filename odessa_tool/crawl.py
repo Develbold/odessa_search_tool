@@ -3833,6 +3833,16 @@ def process_search_hit(
                 and not death_withheld
                 else None
             ),
+            # M094/S01 T03: the register's stated origin rides beside the
+            # death it corroborates (a plain Person field, no statement),
+            # so the post-crawl order-independent backstop can compare the
+            # DEATH'S origin against a parent's birth place. Only recorded
+            # when the death actually merged onto this identity here.
+            death_origin_place=(
+                pf.origin_birth_place
+                if death_target is fact_person and not death_withheld
+                else None
+            ),
             # M062/S01: a children-row migration remark ("to Canada" /
             # "nach Caucasus") is where the person went, not a birthplace,
             # so it arrives as its own statement-backed field -- the row's
@@ -3881,6 +3891,7 @@ def process_search_hit(
                     death_kind=(
                         pf.death_context.kind if pf.death_context is not None else None
                     ),
+                    death_origin_place=pf.origin_birth_place,
                     fact_sources=routed_sources or None,
                     notes=[
                         "Death attributed from a same-named identity: the death "
