@@ -88,13 +88,20 @@ def _fam(xref: str, husband: str | None = None, wife: str | None = None,
     return "\n".join(lines) + "\n"
 
 
-def _death_only(xref: str, death_date: str) -> str:
-    """A b-less death-only identity -- the @I4@/@I116@ phantom class."""
+def _death_only(xref: str, death_date: str, *, given: str = "Christina",
+                place: str = "Neu Arcis") -> str:
+    """A b-less death-only identity.
+
+    With a name/place matching an exported infant birth inside the fold's
+    window it is the @I4@/@I116@ phantom class; with no such birth it is a
+    legitimate death-only person.
+    """
     return (
         f"0 {xref} INDI\n"
-        "1 NAME Peter /Kienholz/\n"
+        f"1 NAME {given} /Kienholz/\n"
         "1 DEAT\n"
         f"2 DATE {death_date}\n"
+        f"2 PLAC {place}\n"
     )
 
 
@@ -208,7 +215,112 @@ def test_b_less_death_only_phantom_is_refused(tmp_path):
         "@F1@", husband="@I1@", wife="@I9@",
         children=tuple(x for x, _b, _d in _INFANTS),
     )
-    text = _export(*_infant_blocks(), _death_only("@I20@", "20 OCT 1867"), fam)
+    # Same name and place as the b.1866 infant, inside the fold's window, but
+    # a date the pinned-infant anchors do not claim.
+    text = _export(*_infant_blocks(), _death_only("@I20@", "1 JAN 1868", given="Peter"), fam)
+    with pytest.raises(SystemExit, match="DEAT but no BIRT"):
+        verify.verify_infant_fold(_write(tmp_path, text))
+
+
+def test_legitimate_death_only_person_is_not_a_phantom(tmp_path):
+    """A death-only individual with no same-named birth identity inside the
+    fold's window at the same place is a legitimate export shape, not the
+    phantom class the SC2 pin targets."""
+    text = _export(
+        *_infant_blocks(),
+        _death_only("@I20@", "2 JAN 1930", given="Erasmus"),
+        _fam(
+            "@F1@", husband="@I1@", wife="@I9@",
+            children=tuple(x for x, _b, _d in _INFANTS),
+        ),
+    )
+    result = verify.verify_infant_fold(_write(tmp_path, text))
+    assert result["verdict"] == "pass"
+    assert result["b_less_deat"] == 1
+    assert result["phantom_b_less"] == 0
+
+
+def _linked_indi(
+    xref: str, given: str, *, birth: str | None = None,
+    birth_place: str | None = None, death: str | None = None,
+    death_place: str | None = None, famc: str | None = None,
+) -> str:
+    lines = [f"0 {xref} INDI", f"1 NAME {given} /Kienholz/"]
+    if birth or birth_place:
+        lines.append("1 BIRT")
+        if birth:
+            lines.append(f"2 DATE {birth}")
+        if birth_place:
+            lines.append(f"2 PLAC {birth_place}")
+    if death or death_place:
+        lines.append("1 DEAT")
+        if death:
+            lines.append(f"2 DATE {death}")
+        if death_place:
+            lines.append(f"2 PLAC {death_place}")
+    if famc:
+        lines.append(f"1 FAMC {famc}")
+    return "\n".join(lines) + "\n"
+
+
+def test_b_less_death_of_a_different_household_is_not_a_phantom(tmp_path):
+    """A same-named death-only individual inside the window at the same place
+    is NOT a missed fold when its own parent cells name another father than
+    the birth's recorded parent: that pair is two families, and the engine's
+    INV-03 shape keeps the person rather than grafting the edge on."""
+    text = _export(
+        *_infant_blocks(),
+        _linked_indi("@I30@", "Peter", birth="1844"),
+        _linked_indi("@I31@", "Peter", birth="1850"),
+        _linked_indi("@I32@", "Gottlieb"),
+        _linked_indi(
+            "@I33@", "Christina", birth="2 MAR 1862",
+            birth_place="Neu Arcis", famc="@F7@",
+        ),
+        # The death row's parent cells name Gottlieb, a different father.
+        _linked_indi(
+            "@I34@", "Christina", death="9 SEP 1863",
+            death_place="Neu Arcis", famc="@F8@",
+        ),
+        _fam(
+            "@F1@", husband="@I1@", wife="@I9@",
+            children=tuple(x for x, _b, _d in _INFANTS),
+        ),
+        _fam("@F7@", husband="@I30@", wife="@I31@", children=("@I33@",)),
+        _fam("@F8@", husband="@I32@", children=("@I34@",)),
+    )
+    result = verify.verify_infant_fold(_write(tmp_path, text))
+    assert result["verdict"] == "pass"
+    assert result["b_less_deat"] == 1
+    assert result["phantom_b_less"] == 0
+
+
+def test_b_less_death_with_a_matching_father_cell_is_still_a_phantom(tmp_path):
+    """The parent-cell exception is a POSITIVE comparison: when the death's
+    recorded father is the birth's own father (a different xref for the same
+    man, the register's grandmother-cell shape), the standing split is the
+    phantom class and is refused."""
+    text = _export(
+        *_infant_blocks(),
+        _linked_indi("@I30@", "Peter", birth="1844"),
+        _linked_indi("@I31@", "Rosine"),
+        _linked_indi("@I32@", "Peter", birth="1809"),
+        _linked_indi("@I33@", "Rosine"),
+        _linked_indi(
+            "@I34@", "Christina", birth="2 MAR 1862",
+            birth_place="Neu Arcis", famc="@F7@",
+        ),
+        _linked_indi(
+            "@I35@", "Christina", death="9 SEP 1863",
+            death_place="Neu Arcis", famc="@F8@",
+        ),
+        _fam(
+            "@F1@", husband="@I1@", wife="@I9@",
+            children=tuple(x for x, _b, _d in _INFANTS),
+        ),
+        _fam("@F7@", husband="@I30@", wife="@I31@", children=("@I34@",)),
+        _fam("@F8@", husband="@I32@", wife="@I33@", children=("@I35@",)),
+    )
     with pytest.raises(SystemExit, match="DEAT but no BIRT"):
         verify.verify_infant_fold(_write(tmp_path, text))
 

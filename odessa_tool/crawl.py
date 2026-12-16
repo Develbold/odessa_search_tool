@@ -19,6 +19,7 @@ from .graph import (
     MAX_DISTINCT_SPOUSES,
     MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS,
     PersonGraph,
+    _birth_death_lifespan_allows,
     _describe_conflict,
     _symmetric_endpoint_order,
     build_parent_statement,
@@ -2453,6 +2454,69 @@ def _same_year_infant_fold_partner(
     return None
 
 
+def _origin_corroborated_fold_partner(
+    graph: PersonGraph,
+    person: Person,
+    given: str,
+    surname: str,
+    variant_table: VariantTable,
+    death_year: str | None,
+    origin_place: str | None,
+) -> Person | None:
+    """The same-named birth identity a b-less death identity's stated origin
+    corroborates inside the fold's own lifespan window, or None (M094/S04).
+
+    ``_same_year_infant_fold_partner`` keeps a death only when its own
+    calendar year names one sibling. The measured cross-year infant (born
+    late one year, died the next) has no same-year partner, so the S01 guard
+    withheld that death to nothing even though the register's ORIGIN column
+    corroborates the birth identity. This arm keeps that death too, on the
+    b-less identity the fold consumes, using the same positive,
+    equality-only origin channel S01 already trusts (INV-02: no similarity,
+    no tolerance) plus the fold's own ``_birth_death_lifespan_allows``
+    window -- never a new arithmetic rule.
+
+    A unique same-calendar-year candidate wins outright (the two-Johann
+    shape); with no same-year candidate exactly ONE in-window identity whose
+    recorded birth place equals the row's origin is required. Two candidates
+    keep the strict ``no-corroboration`` withhold exactly as before, and a
+    resolved identity that already states birth data is never the b-less
+    death identity this arm is for."""
+    if person.birth_year or person.birth_place:
+        return None
+    death = sanity.parse_date(death_year)
+    if death is None or not origin_place:
+        return None
+    normalized_origin = normalize_place(origin_place)
+    if not normalized_origin:
+        return None
+    candidates: list[Person] = []
+    same_year: list[Person] = []
+    for candidate in graph.existing_identities(given, surname, variant_table):
+        if (
+            candidate.id == person.id
+            or candidate.death_year
+            or not candidate.birth_year
+            or not candidate.birth_place
+        ):
+            continue
+        if normalize_place(candidate.birth_place) != normalized_origin:
+            continue
+        birth = sanity.parse_date(candidate.birth_year)
+        if birth is None or not _birth_death_lifespan_allows(birth, death):
+            continue
+        candidates.append(candidate)
+        if birth.year == death.year:
+            same_year.append(candidate)
+    if len(same_year) == 1:
+        return same_year[0]
+    if same_year:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
+
+
 def _document_parent_cell_names(
     extraction, variant_table: VariantTable,
 ) -> dict[tuple[str, str, str | None], tuple[tuple[str, str], ...]]:
@@ -3862,6 +3926,16 @@ def process_search_hit(
                     fold_partner = _same_year_infant_fold_partner(
                         fact_person, pf.death_year, corroborating,
                     )
+                    if fold_partner is None:
+                        # M094/S04: the cross-year infant (born one year,
+                        # died the next) has no same-year partner; the
+                        # register's origin column is still the positive
+                        # statement that pairs it with the same-named birth
+                        # identity inside the fold's window.
+                        fold_partner = _origin_corroborated_fold_partner(
+                            graph, fact_person, fact_given, fact_surname,
+                            variant_table, pf.death_year, pf.origin_birth_place,
+                        )
                     if fold_partner is not None:
                         death_target = fact_person
                         logger.debug(

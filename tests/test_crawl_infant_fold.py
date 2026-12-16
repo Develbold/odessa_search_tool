@@ -458,6 +458,114 @@ def test_same_year_infant_fold_partner_is_the_folds_own_arithmetic():
     ) is None
 
 
+def test_origin_corroborated_fold_partner_keeps_the_cross_year_infant():
+    """M094/S04: the cross-year infant (born one year, died the next) has no
+    same-year partner, so the S01 guard withheld it to nothing. The register's
+    origin column is the positive statement that pairs it with the same-named
+    birth identity inside the fold's window -- and only when exactly one
+    candidate carries that origin."""
+    from odessa_tool import graph as graph_module
+
+    graph = graph_module.PersonGraph()
+    hollow = graph.get_or_create_person("Christina", _FAMILY, _VARIANTS, 0)
+    born_1866 = graph.get_or_create_person(
+        "Christina", _FAMILY, _VARIANTS, 0, identity_suffix="1866",
+    )
+    born_1871 = graph.get_or_create_person(
+        "Christina", _FAMILY, _VARIANTS, 0, identity_suffix="1871",
+    )
+    graph.merge_person_attrs(
+        born_1866.id, birth_year="31 Aug 1866", birth_place="Neu Arcis",
+    )
+    graph.merge_person_attrs(
+        born_1871.id, birth_year="14 Jul 1871", birth_place="Neu Arcis",
+    )
+    hollow_person = graph.get_person(hollow.id)
+    # The 1871 birth is after the 1867 death, so only the 1866 identity is
+    # inside the fold's window: exactly one origin-corroborated candidate.
+    assert crawl._origin_corroborated_fold_partner(
+        graph, hollow_person, "Christina", _FAMILY, _VARIANTS,
+        "20 Oct 1867", "Neu Arcis",
+    ).id == born_1866.id
+    # A different origin never pairs.
+    assert crawl._origin_corroborated_fold_partner(
+        graph, hollow_person, "Christina", _FAMILY, _VARIANTS,
+        "20 Oct 1867", "Other Village",
+    ) is None
+    # No stated origin keeps the strict withhold (the non-register class).
+    assert crawl._origin_corroborated_fold_partner(
+        graph, hollow_person, "Christina", _FAMILY, _VARIANTS,
+        "20 Oct 1867", None,
+    ) is None
+    # A same-year candidate wins outright even when a cross-year one matches.
+    born_1867 = graph.get_or_create_person(
+        "Christina", _FAMILY, _VARIANTS, 0, identity_suffix="1867",
+    )
+    graph.merge_person_attrs(
+        born_1867.id, birth_year="1867", birth_place="Neu Arcis",
+    )
+    assert crawl._origin_corroborated_fold_partner(
+        graph, hollow_person, "Christina", _FAMILY, _VARIANTS,
+        "20 Oct 1867", "Neu Arcis",
+    ).id == born_1867.id
+    # Two same-year candidates stay ambiguous -> withhold.
+    twin = graph.get_or_create_person(
+        "Christina", _FAMILY, _VARIANTS, 0, identity_suffix="twin-b",
+    )
+    graph.merge_person_attrs(twin.id, birth_year="1867", birth_place="Neu Arcis")
+    assert crawl._origin_corroborated_fold_partner(
+        graph, hollow_person, "Christina", _FAMILY, _VARIANTS,
+        "20 Oct 1867", "Neu Arcis",
+    ) is None
+    # A resolved identity that states birth data is never the b-less death
+    # identity the fold consumes.
+    assert crawl._origin_corroborated_fold_partner(
+        graph, graph.get_person(born_1866.id), "Christina", _FAMILY, _VARIANTS,
+        "20 Oct 1867", "Neu Arcis",
+    ) is None
+
+
+def test_death_register_reused_given_name_keeps_its_own_year_suffix():
+    """The real-corpus two-Johann shape: the death register also holds OTHER
+    same-named rows of a DIFFERENT couple, so ``split_by_parents`` is true and
+    the pair suffix alone fused the 1870 and 1874 Peter-family death rows onto
+    ONE b-less identity (the 1870 death then became a conflicting statement on
+    the 1874 infant). The row's own stated year must win over the plain pair
+    suffix whenever the same name+pair is stated under two years."""
+    from odessa_tool import registers
+
+    # Two other couples of the same given name: what makes split_by_parents
+    # true on the real register (synthetic-pool cells only, INV-05).
+    other_father_a, other_mother_a = "Ludwig", f"{_MOTHER_SURNAME}, {_MOTHER}"
+    other_father_b, other_mother_b = "Michael", "Kienholz, Barbara"
+    rows = [
+        _reg_row(f"{_FAMILY}, Johann", "23 Jan", f"1870 {_PLACE}", _FATHER,
+                 f"{_GRANDMOTHER_SURNAME}, {_GRANDMOTHER}", pge="20", origin=_PLACE),
+        _reg_row(f"{_FAMILY}, Johann", "23 Jan", f"1874 {_PLACE}", _FATHER,
+                 f"{_GRANDMOTHER_SURNAME}, {_GRANDMOTHER}", pge="21", origin=_PLACE),
+        _reg_row(f"{_FAMILY}, Johann", "2 Jan", f"1875 {_PLACE}",
+                 other_father_a, other_mother_a, pge="22", origin=_PLACE),
+        _reg_row(f"{_FAMILY}, Johann", "17 Jun", f"1864 {_PLACE}",
+                 other_father_b, other_mother_b, pge="23", origin=_PLACE),
+    ]
+    text = _register("Neu Arcis Death Records, 1861-1880", rows + list(_NOISE_ROWS))
+    result = registers.register_candidates(
+        text, "Johann", _FAMILY, "https://example.invalid/death.txt",
+    )
+    suffixes = {
+        fact.death_year: fact.identity_suffix
+        for fact in result.person_facts
+        if fact.raw_name == f"Johann {_FAMILY}" and fact.death_year
+    }
+    assert suffixes.get("23 Jan 1870") == "1870", suffixes
+    assert suffixes.get("23 Jan 1874") == "1874", suffixes
+    # The other couples' rows keep their own pair suffix (no year split: one
+    # stated year for that name+pair), so the year signal is scoped to the
+    # reused-given-name pair and never renames ordinary rows.
+    for other_year in ("2 Jan 1875", "17 Jun 1864"):
+        assert suffixes[other_year].startswith("register-parents "), suffixes
+
+
 # ---------------------------------------------------------------------------
 # (e) real register-geometry acceptance: four sibling infants, one node each
 # ---------------------------------------------------------------------------

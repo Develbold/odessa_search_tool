@@ -18,8 +18,13 @@ identities in the reference export):
   or the post-crawl backstop;
 * SC2 -- each of the four sibling infants exports exactly once, as a single
   ``INDI`` carrying both the pinned ``BIRT`` and the pinned ``DEAT`` date;
-* SC2 -- no ``INDI`` carries a ``DEAT`` but no ``BIRT`` (the b-less
-  death-only phantom class that ``@I4@``/``@I116@`` represented);
+* SC2 -- no FOLDABLE b-less death-only phantom (an ``INDI`` with a ``DEAT``
+  but no ``BIRT`` while a same-named birth identity sits inside the fold's
+  own lifespan window at the same recorded place -- the class ``@I4@``/
+  ``@I116@`` represented). A person known only from a death record is a
+  legitimate export shape and is not refused, and neither is a same-named
+  death whose own parent cells name a different household: there the split
+  is the engine's deliberate INV-03 outcome, not a fold the pass missed;
 * SC2 -- no father-only ``FAM`` (``HUSB`` without ``WIFE``) holds an infant
   as a ``CHIL`` (the ``@F20@`` phantom father-only-family shape);
 * SC2 -- every infant is structured as a child of a family that records a
@@ -305,6 +310,141 @@ def verify_gedcom(gedcom_path: Path) -> dict[str, object]:
     }
 
 
+_MAX_CHILD_LINK_YEARS = 18
+
+
+def _identity_name_key(lines: list[str]) -> tuple[str, str] | None:
+    """The INDI's normalized (given, surname) key, or None."""
+    for line in lines:
+        if line.startswith("1 NAME"):
+            value = line[len("1 NAME"):].strip()
+            match = re.match(r"(.*?)\s*/(.*?)/", value)
+            if match:
+                return (
+                    match.group(1).strip().casefold(),
+                    match.group(2).strip().casefold(),
+                )
+    return None
+
+
+def _year_of(value: str) -> int | None:
+    years = re.findall(r"\b(\d{3,4})\b", value)
+    return int(years[-1]) if years else None
+
+
+def _parent_keys(
+    xref: str, blocks: dict[str, list[str]],
+    families: dict[str, list[str]],
+) -> tuple[set[str], set[str]]:
+    """This individual's recorded parents as (every parent given key, the
+    stated-father given keys), read from its ``FAMC`` families' ``HUSB``/
+    ``WIFE`` links. Read-only; no name leaves this function."""
+    every: set[str] = set()
+    fathers: set[str] = set()
+    for family in _tag_values(blocks.get(xref, []), "FAMC"):
+        lines = families.get(family, [])
+        for parent_xref in _tag_values(lines, "HUSB"):
+            key = _identity_name_key(blocks.get(parent_xref, []))
+            if key is not None:
+                fathers.add(key[0])
+                every.add(key[0])
+        for parent_xref in _tag_values(lines, "WIFE"):
+            key = _identity_name_key(blocks.get(parent_xref, []))
+            if key is not None:
+                every.add(key[0])
+    return every, fathers
+
+
+def _parent_cells_name_another_household(
+    birth_xref: str, death_xref: str,
+    blocks: dict[str, list[str]], families: dict[str, list[str]],
+) -> bool:
+    """Do the death identity's parent cells positively name a DIFFERENT
+    household than the birth identity's?
+
+    The engine folds only where the parent cells corroborate one child, so a
+    death-only identity whose recorded father is a different man than the
+    birth's recorded parent names a different family: its split is the
+    deliberate INV-03 outcome, not a fold the pass missed. Both sides must
+    state names for the contradiction to hold -- a silent side is missing
+    data, never evidence of a different family.
+    """
+    birth_every, birth_fathers = _parent_keys(birth_xref, blocks, families)
+    death_every, death_fathers = _parent_keys(death_xref, blocks, families)
+    if death_fathers and birth_fathers:
+        return not (death_fathers & birth_fathers)
+    if death_every and birth_every:
+        return not (death_every & birth_every)
+    return False
+
+
+def _phantom_b_less_deaths(
+    blocks: dict[str, list[str]], families: dict[str, list[str]],
+) -> list[str]:
+    """B-less DEAT identities the infant fold could still have placed.
+
+    The M094/S02 phantom class is NOT every death-only individual: a person
+    known only from a death record is a legitimate export shape. A phantom
+    is a b-less death identity that shares its name with an exported BIRT
+    identity inside the fold's own lifespan window (``birth < death <= birth
+    + 18`` -- the engine's ``MAX_CHILD_EVENT_LINK_YEARS``) at the same
+    recorded place AND whose parent cells do not name a different household.
+    That is exactly the pairing the fold makes, so one still standing means
+    the fold missed it; a death whose recorded father differs from the
+    birth's parent belongs to another family and is correctly its own person
+    (INV-03: a failed check rejects the edge, never the person).
+    """
+    births: list[tuple[str, tuple[str, str], int, set[str]]] = []
+    for xref, lines in blocks.items():
+        key = _identity_name_key(lines)
+        if key is None or not _has_tag(lines, "BIRT"):
+            continue
+        places = {
+            _normalized_date(value)
+            for value in _sub_tag_values(lines, "BIRT", "PLAC")
+        }
+        for value in _sub_tag_values(lines, "BIRT", "DATE"):
+            year = _year_of(value)
+            if year is not None:
+                births.append((xref, key, year, places))
+    phantoms: set[str] = set()
+    for xref, lines in blocks.items():
+        if not (_has_tag(lines, "DEAT") and not _has_tag(lines, "BIRT")):
+            continue
+        key = _identity_name_key(lines)
+        if key is None:
+            continue
+        death_years = [
+            year for year in (
+                _year_of(value)
+                for value in _sub_tag_values(lines, "DEAT", "DATE")
+            ) if year is not None
+        ]
+        death_places = {
+            _normalized_date(value)
+            for value in _sub_tag_values(lines, "DEAT", "PLAC")
+        }
+        if not death_years or not death_places:
+            continue
+        for birth_xref, birth_key, birth_year, birth_places in births:
+            if birth_key != key or not birth_places:
+                continue
+            if not any(
+                birth_year < death_year <= birth_year + _MAX_CHILD_LINK_YEARS
+                for death_year in death_years
+            ):
+                continue
+            if not (death_places & birth_places):
+                continue
+            if _parent_cells_name_another_household(
+                birth_xref, xref, blocks, families,
+            ):
+                continue
+            phantoms.add(xref)
+            break
+    return sorted(phantoms)
+
+
 def verify_infant_fold(gedcom_path: Path) -> dict[str, object]:
     """Return the name-free SC2 (infant fold + family) verification result.
 
@@ -322,16 +462,22 @@ def verify_infant_fold(gedcom_path: Path) -> dict[str, object]:
         )
     families = _fam_blocks(text)
 
-    # (2) No b-less death-only phantom identity (the @I116@/@I4@ class).
+    # (2) No FOLDABLE b-less death-only phantom identity (the @I116@/@I4@
+    # class): a death-only individual is a legitimate export shape, but a
+    # death-only identity a same-named birth identity could still absorb
+    # inside the fold's window at the same place is exactly what the fold
+    # must have placed.
     b_less_death = sorted(
         xref for xref, lines in blocks.items()
         if _has_tag(lines, "DEAT") and not _has_tag(lines, "BIRT")
     )
-    if b_less_death:
+    phantom_b_less = _phantom_b_less_deaths(blocks, families)
+    if phantom_b_less:
         raise SystemExit(
             "s01_death_row_replay_verify: FAILED -- "
-            f"{len(b_less_death)} individual(s) carry a DEAT but no BIRT "
-            "(the b-less death-only phantom class)"
+            f"{len(phantom_b_less)} individual(s) carry a DEAT but no BIRT "
+            "while a same-named birth identity sits inside the fold's window "
+            "at the same place (the foldable b-less death-only phantom class)"
         )
 
     # (1) Each pinned infant exports exactly once, with BIRT and DEAT.
@@ -411,6 +557,7 @@ def verify_infant_fold(gedcom_path: Path) -> dict[str, object]:
         "infant_xrefs": infant_xrefs,
         "infant_deat": len(infant_xrefs),
         "b_less_deat": len(b_less_death),
+        "phantom_b_less": len(phantom_b_less),
         "father_only_infant_fams": len(phantom_families),
         "individuals": len(blocks),
         "families": len(families),
@@ -566,6 +713,7 @@ def main(argv: list[str] | None = None) -> int:
         f"infant_deat={result['infant_deat']} "
         f"infant_xrefs={','.join(result['infant_xrefs'])} "
         f"b_less_deat={result['b_less_deat']} "
+        f"phantom_b_less={result['phantom_b_less']} "
         f"father_only_infant_fams={result['father_only_infant_fams']} {counts}"
     )
     return 0

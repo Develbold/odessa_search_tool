@@ -9804,7 +9804,17 @@ class PersonGraph:
           while a death two births claim equally -- or a second death in
           another year for one birth identity (R099's two-distinct-death-
           events signal) -- stays separate. Only year/day arithmetic, no
-          similarity measure (INV-02)."""
+          similarity measure (INV-02).
+
+        M094/S04 adds the CROSS-YEAR tier the real corpus needed: when the
+        same-calendar-year disambiguation finds no candidate at all (the
+        measured 14-month pair, b. 31 Aug 1866 / d. 20 Oct 1867, competing
+        with a same-named death of a different household that the origin
+        channel also corroborates), the death row's own ``Father`` cell
+        decides -- see ``_unique_father_cell_partner``. It folds only when
+        exactly one admitted death names the birth's father AND that death's
+        own unique father-agreeing birth is this one, so the ambiguity
+        classes stay two people."""
         for group_ids in self._identity_groups(variant_table):
             present = [pid for pid in group_ids if pid in self._people]
             births = [
@@ -9839,6 +9849,12 @@ class PersonGraph:
                         continue
                     matches.append(death_id)
                 if not matches:
+                    if self._fold_near_miss(birth_id, deaths):
+                        logger.debug(
+                            "[family-consistency] action=fold-skip "
+                            "reason=no-parent-corroboration person=%s",
+                            birth_id,
+                        )
                     continue
                 death_id = matches[0]
                 if len(matches) > 1:
@@ -9851,12 +9867,34 @@ class PersonGraph:
                     candidate = self._unique_same_year_partner(
                         birth_id, matches, anchor_is_birth=True,
                     )
-                    if candidate is None:
-                        continue
-                    if self._unique_same_year_partner(
-                        candidate, births, anchor_is_birth=False,
-                    ) != birth_id:
-                        continue
+                    if candidate is not None:
+                        if self._unique_same_year_partner(
+                            candidate, births, anchor_is_birth=False,
+                        ) != birth_id:
+                            logger.debug(
+                                "[family-consistency] action=fold-skip "
+                                "reason=death-claimed-by-another-birth "
+                                "person=%s candidates=%d",
+                                birth_id, len(matches),
+                            )
+                            continue
+                    else:
+                        # M094/S04 cross-year arm: a register death in the
+                        # NEXT calendar year (the measured 14-month pair,
+                        # b. 31 Aug 1866 / d. 20 Oct 1867) has no same-year
+                        # candidate at all, so the parent cells decide.
+                        candidate = self._unique_father_cell_partner(
+                            birth_id, matches, births,
+                            variant_table=variant_table,
+                        )
+                        if candidate is None:
+                            logger.debug(
+                                "[family-consistency] action=fold-skip "
+                                "reason=cross-year-ambiguous person=%s "
+                                "candidates=%d",
+                                birth_id, len(matches),
+                            )
+                            continue
                     death_id = candidate
                 if death_id not in self._people:
                     continue
@@ -9872,6 +9910,31 @@ class PersonGraph:
                 self._merge_identity(
                     birth_id, death_id, "child-birth-death-linked", changes, logger,
                 )
+
+    def _fold_near_miss(
+        self, birth_id: str, death_ids: list[str],
+    ) -> bool:
+        """Is any death identity inside this birth's lifespan window at all?
+
+        Used only to decide whether a refusal deserves a DEBUG line: the
+        silence of a birth with no same-named death near it is uninteresting,
+        while a same-named death the parent cells refused is exactly the
+        question a maintainer asks when a death-only identity survives.
+        Read-only."""
+        birth = self._people.get(birth_id)
+        if birth is None or not birth.birth_year:
+            return False
+        anchor = parse_date(birth.birth_year)
+        if anchor is None:
+            return False
+        for death_id in death_ids:
+            death = self._people.get(death_id)
+            if death is None or not death.death_year:
+                continue
+            date = parse_date(death.death_year)
+            if date is not None and _birth_death_lifespan_allows(anchor, date):
+                return True
+        return False
 
     def _birth_death_parent_corroboration(
         self, birth_id: str, death_id: str,
@@ -9896,6 +9959,23 @@ class PersonGraph:
           known contradiction, returned so the caller can withhold it before
           the merge instead of grafting it onto the survivor.
 
+        M094/S04 adds the origin-corroborated disjoint arm: a b-less death
+        identity whose recorded parents all belong to a DIFFERENT family
+        (the measured wrong-family mother edge, or the grandparent couple a
+        father-generation resolution picked before the child's own birth row
+        was processed) still corroborates one child when the death row's own
+        stated ORIGIN -- or, when the register states no origin separately,
+        the death event's own recorded place -- equals the birth identity's
+        recorded birth place. That place comparison is the S01 origin
+        channel's positive, equality-only comparison (``normalize_place``),
+        and every recorded parent edge of the death identity is returned so
+        the caller withholds it before the merge; the survivor keeps ONLY the
+        birth identity's family. The arm requires a b-less death identity and
+        a normalized-equal place pair, never a similarity measure (INV-02).
+        A death identity whose recorded parent IS the birth identity is the
+        degenerate same-name father/son shape (the father is the child's own
+        recorded parent), never a fold: that pair must stay two people.
+
         A side that states no parents is left alone unless both sides are
         equally empty (the pre-M094/S02 equal-set behaviour), and two shared
         parents or two extra cells are outside this shape and refuse.
@@ -9907,6 +9987,23 @@ class PersonGraph:
             return ()
         shared = birth_parents & death_parents
         if not shared:
+            death = self._people.get(death_id)
+            birth = self._people.get(birth_id)
+            death_place = None
+            if death is not None:
+                death_place = death.death_origin_place or death.death_place
+            if (
+                death is not None
+                and birth is not None
+                and birth_id not in death_parents
+                and death_place
+                and birth.birth_place
+                and not death.birth_year
+                and not death.birth_place
+                and normalize_place(death_place)
+                == normalize_place(birth.birth_place)
+            ):
+                return tuple(sorted(death_parents))
             return None
         if death_parents < birth_parents:
             return ()
@@ -9924,6 +10021,119 @@ class PersonGraph:
         if extra_parent not in self.parents_of(shared_parent):
             return None
         return (extra_parent,)
+
+    def _fold_window_admits(self, birth_id: str, death_id: str) -> bool:
+        """The fold's own admission test for one birth/death identity pair:
+        both are present, the birth is dated and death-less, the death is
+        dated and states no birth data, the death falls inside
+        ``_birth_death_lifespan_allows``, and their recorded parent cells
+        corroborate one child (``_birth_death_parent_corroboration``).
+        Read-only."""
+        birth = self._people.get(birth_id)
+        death = self._people.get(death_id)
+        if birth is None or death is None:
+            return False
+        if not birth.birth_year or birth.death_year:
+            return False
+        if not death.death_year or death.birth_year or death.birth_place:
+            return False
+        birth_date = parse_date(birth.birth_year)
+        death_date = parse_date(death.death_year)
+        if birth_date is None or death_date is None:
+            return False
+        if not _birth_death_lifespan_allows(birth_date, death_date):
+            return False
+        return self._birth_death_parent_corroboration(birth_id, death_id) is not None
+
+    def _recorded_parent_given_keys(
+        self, person_id: str, variant_table: VariantTable,
+    ) -> tuple[set[str], set[str]]:
+        """The canonical given-name keys of this person's recorded parents
+        -- (every parent, the stated-male subset). Read-only.
+
+        Uses the same ``person_identity_key`` + reviewed variant table every
+        other identity decision uses, so the comparison is curated equality
+        (Johann/Johannes), never a similarity measure (INV-02)."""
+        every: set[str] = set()
+        males: set[str] = set()
+        for parent_id in self.parents_of(person_id):
+            parent = self._people.get(parent_id)
+            if parent is None:
+                continue
+            key = person_identity_key(
+                normalize_display_casing(parent.primary_given),
+                normalize_display_casing(parent.primary_surname),
+                variant_table,
+            )
+            if not key.is_matchable:
+                continue
+            every.add(key.given)
+            if parent.sex == "M":
+                males.add(key.given)
+        return every, males
+
+    def _father_cell_agrees(
+        self, birth_id: str, death_id: str, variant_table: VariantTable,
+    ) -> bool:
+        """Do the two records' parent cells name the same father?
+
+        A columnar death register's ``Father`` cell states the DECEASED's
+        father, so for one child's birth and death rows it names the same man
+        twice. When both sides state a male parent the comparison is on those
+        recorded fathers; otherwise it falls back to the whole recorded
+        parent-name set. Either way it is canonical given-name equality, so
+        the register's grandmother-as-mother cell (which repeats the mother's
+        given name) can satisfy the fallback while a genuinely different
+        household (another father with another name) cannot."""
+        birth_every, birth_males = self._recorded_parent_given_keys(
+            birth_id, variant_table,
+        )
+        death_every, death_males = self._recorded_parent_given_keys(
+            death_id, variant_table,
+        )
+        if birth_males and death_males:
+            return bool(birth_males & death_males)
+        return bool(birth_every & death_every)
+
+    def _unique_father_cell_partner(
+        self, birth_id: str, death_ids: list[str], births: list[str],
+        *, variant_table: VariantTable,
+    ) -> str | None:
+        """The unique CROSS-YEAR death identity whose recorded father cell
+        names this birth identity's father, or ``None``.
+
+        ``_unique_same_year_partner`` disambiguates the two-Johann shape by
+        exact calendar year. A register death that falls in the NEXT year (the
+        measured 14-month pair) has no same-year candidate at all, so that
+        guard leaves the whole pair split even though the death row's father
+        cell names the birth's father. This arm is the same disambiguation one
+        step weaker, and it stays narrow by requiring BOTH directions: among
+        the death identities the lifespan window and parent corroboration
+        admit, exactly ONE must agree on the father, and that death's own
+        unique father-agreeing birth must be this one. Two agreeing deaths, or
+        a death two births claim equally, refuse -- R099's
+        two-distinct-death-events signal is preserved, and the pair stays two
+        people (INV-02: no similarity measure, no nearest-neighbour guess)."""
+        agreeing = [
+            candidate_id for candidate_id in death_ids
+            if candidate_id != birth_id
+            and self._fold_window_admits(birth_id, candidate_id)
+            and self._father_cell_agrees(birth_id, candidate_id, variant_table)
+        ]
+        if len(agreeing) != 1:
+            return None
+        only = agreeing[0]
+        back = [
+            other_birth_id for other_birth_id in births
+            if other_birth_id != only
+            and self._fold_window_admits(other_birth_id, only)
+            and self._father_cell_agrees(
+                other_birth_id, only, variant_table,
+            )
+        ]
+        if len(back) != 1 or back[0] != birth_id:
+            return None
+        return only
 
     def _unique_same_year_partner(
         self, anchor_id: str, candidate_ids: list[str], *, anchor_is_birth: bool,
@@ -9981,32 +10191,55 @@ class PersonGraph:
         self, birth_id: str, death_id: str, parent_ids: tuple[str, ...],
         changes: list[FamilyConsistencyChange], logger: logging.Logger,
     ) -> None:
-        """Withhold a death identity's parent cell naming the shared
-        parent's OWN recorded parent (the register's grandmother-as-mother
-        cell) before that identity folds into its birth record.
+        """Withhold a death identity's contradicting parent cells before
+        that identity folds into its birth record.
 
         The merge moves every edge of the death identity onto the survivor,
-        so leaving this cell in place would hand the child three recorded
+        so leaving these cells in place would hand the child extra recorded
         parents -- over ``MAX_PARENTS_PER_CHILD``, so the terminal grandmother
-        gate (which decides on exactly two) would never see it and the
-        export would pair a son with his mother. INV-03 shape:
-        ``withhold_relationship`` rejects the cell edge, keeps both Person
-        nodes, and both carry the note (which the merge then moves onto the
-        survivor)."""
+        gate (which decides on exactly two) would never see them and the
+        export would pair a son with his mother. Two shapes reach here: the
+        register's grandmother-as-mother cell (a parent of the shared father)
+        and the M094/S04 origin-corroborated disjoint row (a death identity
+        whose recorded parents belong to a different family entirely).
+        INV-03 shape: ``withhold_relationship`` rejects the cell edge, keeps
+        both Person nodes, and both carry the note (which the merge then
+        moves onto the survivor)."""
         child = self._people.get(birth_id)
         if child is None:
             return
+        shared_parents = set(self.parents_of(birth_id)) & set(
+            self.parents_of(death_id)
+        )
         for parent_id in parent_ids:
             parent = self._people.get(parent_id)
             if parent is None:
                 continue
-            note = (
-                "Family consistency pass withheld the parent-child edge from "
-                f"the death record of {child.display_name()} to "
-                f"{parent.display_name()}: the row's parent cell names the "
-                "child's grandparent (the father's own recorded parent), not "
-                "the child's parent -- verify against the source documents."
+            is_grandparent_cell = any(
+                parent_id in self.parents_of(shared_id)
+                for shared_id in shared_parents
             )
+            if is_grandparent_cell:
+                note = (
+                    "Family consistency pass withheld the parent-child edge from "
+                    f"the death record of {child.display_name()} to "
+                    f"{parent.display_name()}: the row's parent cell names the "
+                    "child's grandparent (the father's own recorded parent), not "
+                    "the child's parent -- verify against the source documents."
+                )
+                reason = "grandmother-as-mother"
+            else:
+                note = (
+                    "Family consistency pass withheld the parent-child edge from "
+                    f"the death record of {child.display_name()} to "
+                    f"{parent.display_name()}: the death row's parent cell names "
+                    "a different family than the birth record's recorded parents, "
+                    "while the row's own stated origin (or its event place) "
+                    "matches this child's recorded birth place -- the death is "
+                    "this child's, the cell is not; verify against the source "
+                    "documents."
+                )
+                reason = "death-row-origin-corroborated"
             removed = self.withhold_relationship(
                 parent_id, death_id, "parent-child", note,
             )
@@ -10016,7 +10249,7 @@ class PersonGraph:
             self._record_consistency_change(
                 changes, logger,
                 action="withhold-edge",
-                reason="grandmother-as-mother",
+                reason=reason,
                 person_id=death_id,
                 related_ids=(parent_id,),
                 birth_year=child.birth_year,

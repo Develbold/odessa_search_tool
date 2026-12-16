@@ -2145,6 +2145,43 @@ def _row_names_its_own_parent(row: _Row) -> bool:
     return False
 
 
+def _row_sibling_year_suffix(row: _Row, document_text: str) -> str | None:
+    """The row's own stated year when the document states the same name and
+    parent pair under a DIFFERENT year (the reused-given-name split,
+    M094/S02; preferred here by M094/S04).
+
+    ``_row_event_identity_suffix`` returns this only when no scoped
+    parent-pair suffix is already forced by the split-by-parents path. A
+    caller that ALREADY holds such a suffix (``register_candidates``) must
+    still prefer this year signal, or two same-named infants of one couple
+    collapse onto one identity whenever the document also holds a DIFFERENT
+    family under the same given name: the measured real-corpus two-Johann
+    shape, where the 1870 and 1874 death rows share the Peter/Herrmann pair
+    while other Johann rows of other couples make ``split_by_parents`` true,
+    so the pair suffix alone fused both deaths onto one b-less identity.
+
+    Exact spelling and exact year arithmetic only (INV-02); None whenever
+    the pair does not resolve, the name occurs once, the row states no year,
+    or the name+pair states one year only."""
+    pair_suffix = _parent_pair_suffix(row)
+    if pair_suffix is None:
+        return None
+    same_name_rows = _row_name_groups(document_text).get(row, (row,))
+    if len(same_name_rows) < 2:
+        return None
+    year_match = _YEAR_RE.search(row.birth_year or row.death_year or "")
+    if year_match is None:
+        return None
+    marked_key = (
+        (normalize_name(row.given), normalize_name(row.surname)),
+        pair_suffix,
+        year_match.group(1),
+    )
+    if marked_key in _same_pair_sibling_suffixes(document_text):
+        return year_match.group(1)
+    return None
+
+
 def _row_event_identity_suffix(
     row: _Row, document_text: str, *, lone_row_keeps_pair: bool = False,
 ) -> str | None:
@@ -2188,19 +2225,13 @@ def _row_event_identity_suffix(
     same_name_rows = _row_name_groups(document_text).get(row, (row,))
     if len(same_name_rows) < 2 and not lone_row_keeps_pair:
         return None
-    year_match = _YEAR_RE.search(row.birth_year or row.death_year or "")
-    if year_match is not None:
-        marked_key = (
-            (normalize_name(row.given), normalize_name(row.surname)),
-            pair_suffix,
-            year_match.group(1),
-        )
-        if marked_key in _same_pair_sibling_suffixes(document_text):
-            # The row's own year, canonicalized by the graph exactly like a
-            # family sheet's same-named-sibling suffix (M050/S02), so the two
-            # documents' statements of one child land on ONE identity rather
-            # than a pair-keyed and a year-keyed fragment beside each other.
-            return year_match.group(1)
+    sibling_year = _row_sibling_year_suffix(row, document_text)
+    if sibling_year is not None:
+        # The row's own year, canonicalized by the graph exactly like a
+        # family sheet's same-named-sibling suffix (M050/S02), so the two
+        # documents' statements of one child land on ONE identity rather
+        # than a pair-keyed and a year-keyed fragment beside each other.
+        return sibling_year
     if row.birth_year is None:
         return pair_suffix
     return None
@@ -2811,7 +2842,11 @@ def register_candidates(
         # event stays its own identity. A dated row of an ordinary family
         # keeps the historical default routing exactly: its own birth data is
         # the identity signal, not its parent pair.
-        person_suffix = suffix or _row_event_identity_suffix(row, document_text)
+        person_suffix = (
+            _row_sibling_year_suffix(row, document_text)
+            or suffix
+            or _row_event_identity_suffix(row, document_text)
+        )
         result.person_facts.append(PersonFact(
             full_name, row.birth_year, row.birth_place, row.death_year, row.death_place,
             None, person_suffix, True,
@@ -2861,8 +2896,10 @@ def register_candidates(
                 evidence_note=evidence_note,
                 # S02: the child side routes to the same parent-pair-split
                 # identity as the row's own PersonFact above.
-                child_identity_suffix=suffix or _row_event_identity_suffix(
-                    row, document_text,
+                child_identity_suffix=(
+                    _row_sibling_year_suffix(row, document_text)
+                    or suffix
+                    or _row_event_identity_suffix(row, document_text)
                 ),
                 child_identity_source="parent-pair" if suffix else None,
                 # T03: the child side IS this row's own mention, so a row
