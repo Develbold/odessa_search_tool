@@ -4324,6 +4324,90 @@ class PersonGraph:
         }
         return tuple(self._people[pid] for pid in sorted(ids, key=lambda pid: int(pid[1:])))
 
+    def death_row_corroborates_identity(
+        self,
+        person_id: str,
+        *,
+        origin_place: str | None = None,
+        stated_birth_year: str | None = None,
+        stated_birth_place: str | None = None,
+        parent_cell_names: tuple[tuple[str, str], ...] = (),
+        variant_table: VariantTable,
+    ) -> bool:
+        """Does this recorded identity POSITIVELY corroborate a death row
+        that names only this person's name (M094/S01 T02, R165)?
+
+        A columnar death register states the deceased's name and event, but
+        its ``Birthplace``/``Born`` column states the person's ORIGIN, not a
+        birth datum of the row's own subject (``registers.py``). Name alone
+        cannot choose between two same-named identities -- the 28 Dec 1864
+        Poland-born death of the b.1809 father landed on his b.1844 Neu
+        Arcis son -- so a death row may only attach where a separate
+        statement corroborates it. Three channels, each a positive,
+        equality-only comparison in the machinery's own vocabulary (INV-02:
+        no similarity, no edit distance, no phonetic key):
+
+        * ``origin_place``: the row's stated origin equals this identity's
+          recorded ``birth_place`` after ``normalize_place`` (both stated).
+          This is the register's origin column: a b.1809 Polen father's
+          recorded birth place names the same origin the 1864 row states.
+        * ``stated_birth_year`` / ``stated_birth_place``: the row's own
+          stated birth data positively agrees with this identity's recorded
+          birth data by ``_fact_positively_agrees_with_variant`` -- every
+          both-stated pair conflict-free and at least one pair EQUAL. A
+          missing side is silence, never agreement.
+        * ``parent_cell_names``: a name the row's parent cells state
+          resolves (``person_identity_key`` + variant table) to one of this
+          identity's recorded parents (``parents_of``). The record's own
+          parentage is the structural statement that the row is this family's
+          person.
+
+        Any one channel is enough; none is required (a row with no
+        corroborating signal at all -- the 1973 Portland GEDLIST class --
+        corroborates nobody). The predicate is deliberately generic: it
+        decides whether THIS identity is corroborated, not whether a death
+        should be merged, so the caller owns all death-specific policy. It
+        is read-only: no identity, statement or memo changes.
+        """
+        person = self._people.get(person_id)
+        if person is None:
+            return False
+        if (
+            origin_place
+            and person.birth_place
+            and normalize_place(origin_place) == normalize_place(person.birth_place)
+        ):
+            return True
+        if (stated_birth_year or stated_birth_place) and (
+            _fact_positively_agrees_with_variant(
+                person, stated_birth_year, stated_birth_place,
+            )
+        ):
+            return True
+        if parent_cell_names:
+            recorded: set[tuple[str, str]] = set()
+            for parent_id in self.parents_of(person_id):
+                parent = self._people.get(parent_id)
+                if parent is None:
+                    continue
+                key = person_identity_key(
+                    normalize_display_casing(parent.primary_given),
+                    normalize_display_casing(parent.primary_surname),
+                    variant_table,
+                )
+                if key.is_matchable:
+                    recorded.add((key.given, key.surname))
+            if recorded:
+                for given, surname in parent_cell_names:
+                    key = person_identity_key(
+                        normalize_display_casing(given),
+                        normalize_display_casing(surname),
+                        variant_table,
+                    )
+                    if key.is_matchable and (key.given, key.surname) in recorded:
+                        return True
+        return False
+
     def _childbearing_window(self, person_id: str, spouse_id: str) -> tuple[int, int] | None:
         """The (first, last) recorded birth year of the children this person
         shares with ``spouse_id``, or None when no such child states a year.
