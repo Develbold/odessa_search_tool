@@ -364,6 +364,234 @@ def test_same_year_death_before_birth_does_not_link():
 
 
 # ---------------------------------------------------------------------------
+# 4b. M094/S02: death-register cells fold into the corroborated birth identity
+# ---------------------------------------------------------------------------
+
+def _kienholz_couple(graph: PersonGraph):
+    """The synthetic arc186bb/arc186db couple: the father and the family's
+    recorded mother, both stated (INV-05 names only)."""
+    father = _person(graph, "Peter", "Kienholz", suffix="1844", sex="M")
+    mother = _person(graph, "Rosine", "Quellmoor", suffix="wife", sex="F")
+    return father, mother
+
+
+def _christinas(graph: PersonGraph):
+    return [
+        person for person in graph.people()
+        if person.primary_given == "Christina"
+    ]
+
+
+def test_death_row_naming_the_grandmother_as_mother_still_folds():
+    """M094/S02: the death register's mother cell names the father's own
+    recorded mother, so the death identity's parent pair is {father,
+    grandmother} while the birth identity's is {father, recorded mother}.
+    The shared father cell is the corroboration; the contradicting cell is
+    withheld and the two identities fold into ONE infant with b+death."""
+    graph = PersonGraph()
+    grandmother = _person(
+        graph, "Rosine", _GRANDMOTHER_SURNAME_B, sex="F",
+    )
+    father, mother = _kienholz_couple(graph)
+    birth = _person(
+        graph, "Christina", "Kienholz",
+        birth_year="31 Aug 1866", birth_place="Neu Arcis",
+    )
+    death = _person(
+        graph, "Christina", "Kienholz", suffix="1867",
+        death_year="20 Oct 1867", death_place="Neu Arcis",
+    )
+    _edge(graph, grandmother.id, father.id, "parent-child")
+    _edge(graph, father.id, birth.id, "parent-child")
+    _edge(graph, mother.id, birth.id, "parent-child")
+    _edge(graph, father.id, death.id, "parent-child")
+    _edge(graph, grandmother.id, death.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    christinas = _christinas(graph)
+    assert len(christinas) == 1, [
+        (person.id, person.birth_year, person.death_year) for person in christinas
+    ]
+    linked = christinas[0]
+    assert linked.birth_year == "31 Aug 1866"
+    assert linked.death_year == "20 Oct 1867"
+    folds = _changes(changes, "merge-identity")
+    assert [change.reason for change in folds] == ["child-birth-death-linked"]
+    # The contradicting grandmother cell never reaches the survivor: the
+    # infant keeps the family's recorded mother and its father, exactly two
+    # parents, so the export cannot pair a son with his mother.
+    parent_ids = set(graph.parents_of(linked.id))
+    assert parent_ids == {father.id, mother.id}
+    withheld = [
+        change for change in _changes(changes, "withhold-edge")
+        if change.reason == "grandmother-as-mother"
+    ]
+    assert len(withheld) == 1, [
+        (change.action, change.reason, change.person_id) for change in changes
+    ]
+    assert grandmother.id in withheld[0].related_ids
+
+
+def test_father_only_death_identity_folds_into_the_birth_identity():
+    """M094/S02: once the grandmother cell's edge is withheld at crawl time
+    the death identity states the father alone. A strict parent-set SUBSET
+    that shares the father is missing data, not a second family, so the
+    identities fold (the exact-set check the pre-M094 code used refused
+    this)."""
+    graph = PersonGraph()
+    father, mother = _kienholz_couple(graph)
+    birth = _person(
+        graph, "Christina", "Kienholz",
+        birth_year="31 Aug 1866", birth_place="Neu Arcis",
+    )
+    death = _person(
+        graph, "Christina", "Kienholz", suffix="1867",
+        death_year="20 Oct 1867", death_place="Neu Arcis",
+    )
+    _edge(graph, father.id, birth.id, "parent-child")
+    _edge(graph, mother.id, birth.id, "parent-child")
+    _edge(graph, father.id, death.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    christinas = _christinas(graph)
+    assert len(christinas) == 1, [
+        (person.id, person.birth_year, person.death_year) for person in christinas
+    ]
+    linked = christinas[0]
+    assert linked.birth_year == "31 Aug 1866"
+    assert linked.death_year == "20 Oct 1867"
+    assert set(graph.parents_of(linked.id)) == {father.id, mother.id}
+    assert [
+        change.reason for change in _changes(changes, "merge-identity")
+    ] == ["child-birth-death-linked"]
+
+
+def test_two_same_named_infant_deaths_each_fold_onto_their_own_birth(caplog):
+    """M094/S02 (the two-Johann shape): each death is inside the 18-year
+    window of BOTH births, so the old ``len(matches) != 1`` guard folded
+    neither. Same-calendar-year disambiguation pairs each death with its own
+    birth -- no death vanishes, and no birth keeps its death identity."""
+    graph = PersonGraph()
+    father, mother = _kienholz_couple(graph)
+    first_birth = _person(
+        graph, "Johann", "Kienholz", suffix="1870",
+        birth_year="23 Jan 1870", birth_place="Neu Arcis",
+    )
+    second_birth = _person(
+        graph, "Johann", "Kienholz", suffix="1874",
+        birth_year="22 Jan 1874", birth_place="Neu Arcis",
+    )
+    first_death = _person(
+        graph, "Johann", "Kienholz", suffix="death-first",
+        death_year="28 Jan 1870", death_place="Neu Arcis",
+    )
+    second_death = _person(
+        graph, "Johann", "Kienholz", suffix="death-second",
+        death_year="23 Jan 1874", death_place="Neu Arcis",
+    )
+    for person in (first_birth, second_birth, first_death, second_death):
+        _edge(graph, father.id, person.id, "parent-child")
+        _edge(graph, mother.id, person.id, "parent-child")
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name):
+        changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    johanns = sorted(
+        (
+            (person.birth_year, person.death_year)
+            for person in graph.people()
+            if person.primary_given == "Johann"
+        ),
+        key=lambda pair: pair[0] or "",
+    )
+    assert johanns == [
+        ("22 Jan 1874", "23 Jan 1874"),
+        ("23 Jan 1870", "28 Jan 1870"),
+    ], johanns
+    assert [
+        change.reason for change in _changes(changes, "merge-identity")
+    ] == ["child-birth-death-linked", "child-birth-death-linked"]
+    # The slice's ledger contract: one name-free line per fold, ids/years only.
+    ledger = [
+        record.getMessage()
+        for record in caplog.records
+        if "[family-consistency]" in record.getMessage()
+    ]
+    fold_lines = [
+        line for line in ledger
+        if "action=merge-identity" in line
+        and "reason=child-birth-death-linked" in line
+    ]
+    assert len(fold_lines) == 2, fold_lines
+    for line in fold_lines:
+        assert "person=P" in line
+        assert "Johann" not in line and "Kienholz" not in line
+        assert "Neu Arcis" not in line and "http" not in line.lower()
+
+
+def test_death_identity_with_a_different_father_still_refuses():
+    """The widening is name-free and parent-id keyed only: a death identity
+    whose father is a genuinely different recorded person (and whose other
+    cell is the shared mother) is not the birth identity's death."""
+    graph = PersonGraph()
+    father, mother = _kienholz_couple(graph)
+    other_father = _person(graph, "Gottlieb", "Kienholz", suffix="1840", sex="M")
+    birth = _person(
+        graph, "Christina", "Kienholz",
+        birth_year="31 Aug 1866", birth_place="Neu Arcis",
+    )
+    death = _person(
+        graph, "Christina", "Kienholz", suffix="1867",
+        death_year="20 Oct 1867", death_place="Neu Arcis",
+    )
+    _edge(graph, father.id, birth.id, "parent-child")
+    _edge(graph, mother.id, birth.id, "parent-child")
+    _edge(graph, other_father.id, death.id, "parent-child")
+    _edge(graph, mother.id, death.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    christinas = _christinas(graph)
+    assert len(christinas) == 2, [
+        (person.id, person.birth_year, person.death_year) for person in christinas
+    ]
+    assert _changes(changes, "merge-identity") == []
+
+
+def test_father_only_death_before_the_birth_still_refuses():
+    """The subset arm never overrides the M081/S02 day guard: a father-only
+    death identity dated earlier in the birth's own calendar year is a
+    lifespan data error, so the two nodes stay separate."""
+    graph = PersonGraph()
+    father, mother = _kienholz_couple(graph)
+    birth = _person(
+        graph, "Katharina", "Kienholz",
+        birth_year="25 Feb 1871", birth_place="Neu Arcis",
+    )
+    death = _person(
+        graph, "Katharina", "Kienholz", suffix="1871",
+        death_year="20 Feb 1871", death_place="Neu Arcis",
+    )
+    _edge(graph, father.id, birth.id, "parent-child")
+    _edge(graph, mother.id, birth.id, "parent-child")
+    _edge(graph, father.id, death.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    katharinas = [
+        person for person in graph.people()
+        if person.primary_given == "Katharina"
+    ]
+    assert len(katharinas) == 2, [
+        (person.id, person.birth_year, person.death_year)
+        for person in katharinas
+    ]
+    assert _changes(changes, "merge-identity") == []
+
+
+# ---------------------------------------------------------------------------
 # 5. A parent death before the child's birth rejects the edge, not the person
 # ---------------------------------------------------------------------------
 
