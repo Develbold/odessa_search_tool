@@ -827,6 +827,8 @@ def run_replay(args: argparse.Namespace) -> tuple[Path, int]:
         cmd.append("--no-alternate-surname-search")
     if args.no_derive_child_search_subjects:
         cmd.append("--no-derive-child-search-subjects")
+    if args.no_blood_eligibility_gate:
+        cmd.append("--no-blood-eligibility-gate")
     completed = subprocess.run(cmd, capture_output=True, text=True)
     if completed.returncode != 0:
         print(
@@ -905,6 +907,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                              "rollback). A cache warmed by the pre-M085 crawl "
                              "shape must use this alongside "
                              "--no-alternate-surname-search to stay a "
+                             "zero-request replay.")
+    parser.add_argument("--no-blood-eligibility-gate", action="store_true",
+                        help="Replay with the M093/S02 blood-affinal traversal "
+                             "gate OFF (the crawl's rollback). A cache warmed "
+                             "by the pre-M093 crawl shape must use this "
+                             "alongside the other two rollbacks to stay a "
                              "zero-request replay.")
     parser.add_argument("--report", default=None,
                         help="Path for the gate report JSON (defaults to "

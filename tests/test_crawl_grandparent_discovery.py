@@ -332,7 +332,14 @@ def test_budget_bound_control_the_parent_cell_chain_stops_after_one_extra_hop(mo
 def test_higher_allowance_reaches_the_next_parent_cell_hop(monkeypatch):
     """The bound is configurable, not hard-coded: raising it to 2 searches
     the next parent-cell generation (Georg), which proves the knob is the
-    mechanism rather than an accidental side effect."""
+    mechanism rather than an accidental side effect.
+
+    The gate is off here on purpose: Georg is the affinal person's
+    grandparent, which the M093 blood-affinal ring deliberately stops short
+    of (the in-law-parent clause reaches only the affinal person's own
+    parents).  This test isolates the orthogonal ``search_discovered_parents``
+    eligibility knob from the gate, using the documented field rollback.
+    """
     calls = _stubs(
         monkeypatch,
         {
@@ -350,7 +357,8 @@ def test_higher_allowance_reaches_the_next_parent_cell_hop(monkeypatch):
         },
     )
     graph = crawl.run_crawl(
-        _config(search_discovered_parents=2), logging.getLogger("test_gp_deeper"),
+        _config(search_discovered_parents=2, blood_eligibility_gate=False),
+        logging.getLogger("test_gp_deeper"),
     )
     assert ("Georg", "Weber") in set(calls)
     assert "Heinrich" in _people_by_given(graph)

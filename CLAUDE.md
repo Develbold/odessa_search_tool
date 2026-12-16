@@ -157,6 +157,25 @@ involved, and `--strategy bfs` is the field rollback switch.
 untouched by any strategy. `search_order.py` deliberately does not
 `import crawl`.
 
+The blood-eligibility gate is an eligibility *restriction*, the mirror image
+of the documented ancestors-first expansion: `--strategy` changes who is
+searched first (and, for ancestors-first, who is eligible at all), while the
+gate removes candidates from every strategy alike. It is the third bound
+beside `max_tree_search_depth` (relationship hops) and `max_generations`
+(signed parent-child distance): those two say how far the walk goes, the gate
+says who may be searched at all. It ships default-on, and
+`--no-blood-eligibility-gate` is the field rollback that restores the pre-gate
+traversal exactly (an ungated run differs from pre-gate code only by the
+counts-only `_scope_summary.json`). The ring is the kinship machinery's own
+classification -- the subject, every degree-bearing blood relative, the blood
+relatives' recorded spouses and those spouses' recorded parents -- so no
+similarity matching is involved (INV-02). An out-of-scope person a fetched row
+names keeps a node, that row's facts and one source note, and never a search
+slot (INV-03). The certificate attests the gate state, so a gate-off
+certificate cannot satisfy the gated contract. No strategy branch may bypass
+the gate, and `search_order.py` still imports no crawl: the predicate is
+injected.
+
 `tui.py`'s `CrawlState` holds live references to the crawl's own working
 set (session, graph, queue, visited); passing it in changes nothing about
 the crawl, so keep it a pure observer.

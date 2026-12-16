@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import weakref
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -26,6 +27,8 @@ from .graph import (
 from .http_client import PoliteSession, RequestBudgetExceeded
 from .kinship import (
     Kinship,
+    blood_scope_counts,
+    blood_scope_ids,
     kinship_dot_member_ids,
     kinship_of,
     write_kinship_csv,
@@ -3366,7 +3369,7 @@ def process_search_hit(
         if not identity_suffix:
             for (
                 parent_given, parent_surname, parent_birth_year, parent_birth_place,
-                child_row_birth_year, child_row_birth_place,
+                child_row_birth_year, _child_row_birth_place,
             ) in children_parents.get(
                 (fact_given, fact_surname), []
             ):
@@ -6159,6 +6162,27 @@ FETCH_OUTCOMES_SUFFIX = "_fetch_outcomes.json"
 # export stem plus this suffix, written next to the tier histogram, the
 # search outcomes and the fetch outcomes in --output-dir.
 RUN_SUMMARY_SUFFIX = "_run_summary.json"
+# M093/S02: the counts-only scope record every run writes beside its other
+# terminal artefacts (gated and ungated).  Nine fixed-order keys, one enum and
+# integers only -- never a person, URL or document text (INV-05).
+SCOPE_SUMMARY_SUFFIX = "_scope_summary.json"
+# M093/S02 (SCOPE-03): the source-note prefix the byproduct recording pass
+# stamps on a recorded-but-not-searched out-of-scope person.  Kept here so the
+# note text and the code that writes it cannot drift.
+OUT_OF_SCOPE_NOTE_PREFIX = "Not searched (out of eligibility scope)"
+
+
+class EligibilityRefusalError(Exception):
+    """An explicit search subject lies outside the eligibility ring.
+
+    Raised by :func:`run_crawl` pre-flight -- after the root and recorded
+    people exist and before any request is spent -- when a ``--search-subject``
+    identity resolves to a person outside ``kinship.blood_scope_ids`` (or to
+    no recorded person at all) and the run did not set
+    ``allow_out_of_scope_subject``.  ``cli.py`` catches it around both
+    ``run_crawl`` call sites and exits non-zero, so the refusal is loud and
+    never a silent skip or a search (SPEC section 3, admission case 2).
+    """
 
 
 def _tier_counts(tiers: Iterable[str]) -> dict[str, int]:
@@ -6348,6 +6372,454 @@ def write_run_summary(summary: dict, path: Path) -> dict:
     )
 
 
+def write_scope_summary(counts: dict, path: Path) -> dict:
+    """Persist this run's blood-scope gate counts as JSON at ``path``.
+
+    The scope artefact is a second counts-only document, deliberately kept
+    out of :func:`write_run_summary` (whose six-key payload is pinned by
+    ``tests/test_run_summary.py`` and must not grow).  Exactly the nine
+    contract keys of SPEC section 3.3, in that pinned fixed order, with
+    ``gate_scope`` the only string and the four ring counts coming from the
+    same memoized ``kinship.blood_scope_counts`` call the gate's
+    ``blood_scope_ids`` reads, so the artefact and the gate cannot disagree.
+    ``excluded_candidates`` is the queue's refused-name accumulator size,
+    never subtracted from ``total``; ``byproduct_notes`` and
+    ``fallback_searches`` are the passes' own returned counts (served
+    admissions for the fallback); ``fallback_cap`` is
+    ``config.ambiguity_fallback_max_requests``.
+
+    Counts plus one enum only -- never a person, place, URL, query body or
+    document text (INV-05).  Written for both gated and ungated runs, because
+    the artefact describes the run rather than the policy.  Same terminal
+    writer contract as :func:`write_run_summary`: fixed key order,
+    deterministic bytes on an unchanged run, parent directory created when
+    absent, and the payload returned so the caller can log the counts without
+    re-reading.
+    """
+    return _write_counts_json(
+        {
+            "gate_scope": counts["gate_scope"],
+            "blood": counts["blood"],
+            "affinal": counts["affinal"],
+            "in_law_parents": counts["in_law_parents"],
+            "total": counts["total"],
+            "excluded_candidates": counts["excluded_candidates"],
+            "byproduct_notes": counts["byproduct_notes"],
+            "fallback_searches": counts["fallback_searches"],
+            "fallback_cap": counts["fallback_cap"],
+        },
+        path,
+    )
+
+
+def record_out_of_scope_byproducts(
+    graph: PersonGraph,
+    root_id: str,
+    searched_person_ids: set[str],
+    logger: logging.Logger,
+) -> int:
+    """Stamp one explanatory note on every recorded-but-not-searched
+    out-of-scope person (SPEC section 6, SCOPE-03, INV-03).
+
+    The gate refuses a search slot, never a person: an out-of-scope person who
+    appears in a row of a fetched document already keeps a node and that row's
+    facts (the extraction path never consults the gate), and this pass adds the
+    one thing the export would otherwise leave implicit -- why nobody spent a
+    request on them. A Person is noted when all three conditions hold:
+
+    * the person is **not** in the final ``kinship.blood_scope_ids`` ring
+      (post-crawl, so the late-discovery ripple's final answer is used);
+    * the person was **not** searched in this run -- the mandatory exclusion,
+      supplied by the crawl as the run's searched-identity set. Without it a
+      person legitimately searched before a re-scope pushed their identity out
+      of the ring would carry both search-derived facts and a "not searched"
+      note, which is a lie about the run;
+    * the person carries at least one fact statement with a document URL (a
+      row fact with provenance -- the note names only the documents that
+      actually stated something about them).
+
+    The note text is ``OUT_OF_SCOPE_NOTE_PREFIX`` + "; source document(s): " +
+    the sorted, deduplicated document URLs joined with ", ".  One note per
+    person, never one per document, appended through the public
+    :meth:`PersonGraph.merge_person_attrs` notes path so note semantics stay
+    shared with every other graph note (and a re-run's identical note dedups
+    there rather than accumulating). Sorted and deduplicated so two runs over
+    the same documents produce byte-identical note text.
+
+    Structurally cannot search: the pass receives no queue, no session and no
+    config, so it cannot construct or enqueue a request. Its only outputs are
+    the notes and the returned count (the scope artefact's ``byproduct_notes``
+    key). Read-only on membership: it computes the final ring once and never
+    mutates a Person beyond appending the note.
+    """
+    scope = blood_scope_ids(graph, root_id)
+    searched = set(searched_person_ids)
+    noted = 0
+    for person in graph.people():
+        if person.id in scope or person.id in searched:
+            continue
+        document_urls = sorted({
+            statement.document_url
+            for statement in person.statements.values()
+            if statement.document_url
+        })
+        if not document_urls:
+            continue
+        note = (
+            f"{OUT_OF_SCOPE_NOTE_PREFIX}; source document(s): "
+            + ", ".join(document_urls)
+        )
+        graph.merge_person_attrs(person.id, notes=[note])
+        noted += 1
+    if noted:
+        # Counts only -- never a person, a name or a URL (INV-05).
+        logger.info(
+            "Out-of-scope byproduct notes: %d recorded person(s) kept with "
+            "their row facts and one source note; no search slot spent.",
+            noted,
+        )
+    return noted
+
+
+# M093/S02/T06 (SCOPE-04, SPEC section 7.1): per-graph memo for the ambiguity
+# fallback's trigger scan.  The entry is ``(key, frozenset)`` and the key is
+# ``(root_id, topology_version, identity_version)`` -- the same two D085
+# counters the kinship memos key on, no third.  The trigger is the graph's
+# own identity-split class, which can only change when a Person is created or
+# an edge is recorded, so an iteration with no counter change costs one
+# dictionary lookup plus a tuple compare.  Weak-keyed like kinship._MEMO: a
+# finished crawl's graph (and this entry) can be collected.
+_FALLBACK_TRIGGER_MEMO: weakref.WeakKeyDictionary[
+    "PersonGraph", tuple[tuple[str, str, str], frozenset[str]],
+] = weakref.WeakKeyDictionary()
+
+
+def ambiguity_fallback_ancestors(
+    graph: PersonGraph,
+    root_id: str,
+    variant_table: VariantTable,
+    logger: logging.Logger | None = None,
+) -> frozenset[str]:
+    """The direct ancestors the ambiguity fallback must compensate for.
+
+    A *flagged ancestor* is a Person for whom all of the following hold
+    (SPEC section 7.1):
+
+    * its ``Kinship`` entry has ``degree is not None`` and ``degree > 0`` --
+      a blood relative, with the degree test excluding the origin itself
+      (degree 0) and every affinal person (degree None);
+    * ``up_person == 0`` -- the direct-ancestor ladder of parent, grandparent
+      and great-grandparent (the person IS the chosen common ancestor);
+    * the graph records the existing identity-split class for the name:
+      ``identity_variants(given, surname, variant_table)`` is non-empty or
+      ``_is_split_identity(person_id)`` is true.
+
+    The trigger is never a name-similarity test: it reads the split/conflict
+    classification the identity guards already maintain, so INV-02's
+    exact-comparison rule is not loosened by the fallback's existence (the
+    ledger's ``identity-conflict``/``ambiguous-identity`` reason codes name
+    the same class at the candidate seam; they are the provenance vocabulary,
+    not a second detector).
+
+    Purely read-only, and version-memoized (see
+    ``_FALLBACK_TRIGGER_MEMO``) so the per-iteration step is free on an
+    iteration where the graph did not change.
+
+    A trigger scan that raises is a diagnostic failure, never a crawl failure:
+    the fallback is an opportunistic compensation for the gate's same-name
+    blindness, so the run continues without it and one WARNING names the
+    exception type (the same contract the post-crawl diagnostic passes use).
+    The empty answer is memoized for that graph version too, so a broken scan
+    costs one walk and one WARNING rather than one per iteration.
+    """
+    key = (root_id, graph.topology_version, graph.identity_version)
+    cached = _FALLBACK_TRIGGER_MEMO.get(graph)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    try:
+        kinship_map = kinship_of(graph, root_id)
+        flagged: set[str] = set()
+        for person_id, entry in kinship_map.items():
+            if entry.degree is None or entry.degree == 0 or entry.up_person != 0:
+                continue
+            person = graph.get_person(person_id)
+            if graph.identity_variants(
+                person.primary_given, person.primary_surname, variant_table,
+            ):
+                flagged.add(person_id)
+                continue
+            if graph._is_split_identity(person_id):
+                flagged.add(person_id)
+    except Exception as exc:  # noqa: BLE001 -- diagnostic only, never fatal
+        _FALLBACK_TRIGGER_MEMO[graph] = (key, frozenset())
+        # Deliberately does not name a person or a field: the exception type is
+        # the whole diagnostic, the same counts-only discipline as the other
+        # pass warnings.
+        (logger or logging.getLogger(__name__)).warning(
+            "Ambiguity fallback trigger scan failed (%s); continuing without "
+            "the fallback for this graph version.",
+            type(exc).__name__,
+        )
+        return frozenset()
+    result = frozenset(flagged)
+    _FALLBACK_TRIGGER_MEMO[graph] = (key, result)
+    return result
+
+
+class _AmbiguityFallbackScheduler:
+    """Bounded one-hop affinal sweep for same-name-ambiguous ancestors.
+
+    The gate is name-blind at the search layer, so a blood ancestor whose name
+    collides with another identity can go under-searched.  D-07 accepts the
+    INV-02 same-name risk and bounds the compensation (SPEC section 7): for
+    each flagged ancestor (``ambiguity_fallback_ancestors``) the scheduler
+    admits that ancestor's ``spouses_of`` neighbourhood and, for each of those
+    spouses, their ``parents_of`` -- one hop, then it stops -- as *terminal
+    direct search subjects* at ``config.max_tree_search_depth``.  The terminal
+    contract carries over unchanged from recall seeds and explicit subjects:
+    each admitted person is searched for their own facts, their relatives are
+    recorded at the next depth and never re-enqueued.
+
+    Hard bound: the delta of ``session.request_count`` since the first
+    fallback enqueue, checked before each further admission, against
+    ``config.ambiguity_fallback_max_requests``.  An already-admitted person
+    always finishes, so INV-04's soft-budget policy still wins and the cap can
+    be overshot by at most one person's search.  ``0`` disables the fallback
+    (a distinct rollback from ``--no-blood-eligibility-gate``: it does not
+    restore the ungated traversal).
+
+    The sweep searches names only.  It never merges identities, never loosens
+    the exact-comparison rule and never turns a withheld edge into a linked
+    one; its only effect is bounded search slots for people already connected
+    to a flagged ancestor through recorded spouse and parent edges.
+
+    Admission is idempotent per ancestor (``_admitted_ancestors``, a
+    crawl-local set), so repeated iterations do not re-enqueue the same
+    neighbourhood.  ``enqueued`` is the scheduler's own admission count and
+    ``served`` the count of those admissions whose search actually ran --
+    the scope artefact's ``fallback_searches`` key carries ``served``, so a
+    candidate that can never be served is never reported as a search
+    (counts only, INV-05).
+    """
+
+    def __init__(
+        self,
+        *,
+        config: CrawlConfig,
+        session: PoliteSession,
+        graph: PersonGraph,
+        root_id: str,
+        variant_table: VariantTable,
+        queue: SearchQueue,
+        terminal_subject_identities: set[tuple[str, str]],
+        visited_identities: set[tuple[str, str]],
+        logger: logging.Logger,
+    ) -> None:
+        self._config = config
+        self._session = session
+        self._graph = graph
+        self._root_id = root_id
+        self._variant_table = variant_table
+        self._queue = queue
+        self._terminal_subject_identities = terminal_subject_identities
+        self._visited_identities = visited_identities
+        self._logger = logger
+        # The request counter at the first admitted person: the cap is a
+        # delta from here, so the baseline is the run's own fallback start.  A
+        # search started before the fallback can never consume the cap.
+        self._baseline: int | None = None
+        self._admitted_ancestors: set[str] = set()
+        self._admitted_identities: set[tuple[str, str]] = set()
+        # The not-yet-admitted candidates of every flagged ancestor, in the
+        # sweep's one-hop order.  Carried across iterations because admission
+        # is one person per iteration (see ``step``).
+        self._pending: list[str] = []
+        # The identity admitted and not yet served.  Nothing further is
+        # admitted while it is outstanding: the cap reads a request delta, so
+        # one outstanding admission is what bounds the overshoot to at most
+        # one person's search (SPEC section 7.2).  An outstanding admission
+        # that can no longer be served (its entry stopped resolving in-ring
+        # after the graph moved under it) is abandoned below rather than
+        # wedging every later step on it.
+        self._outstanding: tuple[str, str] | None = None
+        self._outstanding_name: tuple[str, str, int] | None = None
+        self._stopped = False
+        self.enqueued = 0
+        self.served = 0
+
+    def step(self) -> int:
+        """Run one per-iteration pass; return the cumulative admitted count.
+
+        Each pass admits at most *one* further fallback person, and nothing at
+        all while the previous admission has not been served.  That is what
+        makes the request cap measurable: the delta of
+        ``session.request_count`` since the first admission can only advance
+        once that person's own search has run, so a cap of two people at the
+        measured 48 POSTs per person stops the sweep after two -- the cap can
+        be overshot by at most one person's search (SPEC section 7.2).  An
+        admission skipped because the person is already searched or already a
+        terminal subject costs no request, so the pass continues to the next
+        candidate instead of wasting an iteration.
+        """
+        cap = self._config.ambiguity_fallback_max_requests
+        if cap <= 0 or self._stopped:
+            # ``0`` disables the fallback.  Inert, not a slower path; and a
+            # sweep the cap already stopped never restarts.
+            return self.enqueued
+        if self._outstanding is not None:
+            if self._outstanding in self._visited_identities:
+                # The outstanding admission's search has run (its identity
+                # joined the served set): it moves the request counter, so
+                # the next admission may resume.
+                self.served += 1
+                self._outstanding = None
+                self._outstanding_name = None
+            else:
+                # Still unserved.  Re-ask the queue whether the enqueued name
+                # is still servable: a graph move can silently re-scope the
+                # entry out of the pop contract (an out-of-ring neighbour,
+                # a name whose identity has no default-key slot) and the
+                # entry would then be refused at every pop -- waiting on it
+                # forever would wedge the sweep (review required change 1).
+                # Abandon the admission truthfully: it is never counted as a
+                # search, and the sweep proceeds to the next candidate.
+                if self._queue.would_serve(self._outstanding_name) is None:
+                    self._outstanding = None
+                    self._outstanding_name = None
+                    self._logger.info(
+                        "Ambiguity fallback: one admitted subject's queue entry "
+                        "is no longer servable after the latest graph change; "
+                        "abandoned without a search (%d admitted, %d served in "
+                        "this run).",
+                        self.enqueued,
+                        self.served,
+                    )
+                else:
+                    # The last admitted person has not been served yet, so the
+                    # request counter has not moved on their account: admitting
+                    # another now would let the sweep overshoot the cap by more
+                    # than one person's search.
+                    return self.enqueued
+        # Refresh the version-memoized trigger scan and queue each newly
+        # flagged ancestor's one-hop neighbourhood exactly once (idempotent
+        # per ancestor -- a cap cut-off is never retried later).
+        for ancestor_id in sorted(
+            ambiguity_fallback_ancestors(
+                self._graph, self._root_id, self._variant_table, self._logger,
+            ),
+            key=lambda pid: int(pid[1:]),
+        ):
+            if ancestor_id in self._admitted_ancestors:
+                continue
+            self._admitted_ancestors.add(ancestor_id)
+            candidates = self._neighbourhood(ancestor_id)
+            self._pending.extend(candidates)
+            self._logger.info(
+                "Ambiguity fallback: a flagged direct ancestor was admitted "
+                "for a one-hop affinal sweep (%d candidate(s) recorded).",
+                len(candidates),
+            )
+        while self._pending:
+            if self._cap_reached(cap):
+                self._stopped = True
+                self._logger.warning(
+                    "Ambiguity fallback: request cap reached (%d requests "
+                    "since the first fallback enqueue); stopping the sweep "
+                    "with %d subject(s) admitted in this run.",
+                    cap,
+                    self.enqueued,
+                )
+                return self.enqueued
+            candidate_id = self._pending.pop(0)
+            if self._admit(candidate_id):
+                # Counts only -- never a person or a name (INV-05).
+                self._logger.info(
+                    "Ambiguity fallback: admitted one terminal direct search "
+                    "subject from a flagged ancestor's one-hop affinal "
+                    "neighbourhood (%d admitted in this run).",
+                    self.enqueued,
+                )
+                return self.enqueued
+        return self.enqueued
+
+    def _neighbourhood(self, ancestor_id: str) -> list[str]:
+        """Spouses of the ancestor, then the parents of each of those
+        spouses -- one hop, deterministic numeric-id order, distinct."""
+        candidates: list[str] = []
+        seen: set[str] = set()
+        for spouse_id in self._graph.spouses_of(ancestor_id):
+            if spouse_id not in seen:
+                seen.add(spouse_id)
+                candidates.append(spouse_id)
+            for parent_id in self._graph.parents_of(spouse_id):
+                if parent_id not in seen:
+                    seen.add(parent_id)
+                    candidates.append(parent_id)
+        return candidates
+
+    def _cap_reached(self, cap: int) -> bool:
+        """Is the request delta at or above the configured bound?
+
+        The first admission always passes (there is no baseline yet), so a
+        person already admitted always finishes: the cap is checked before
+        each *further* admission, exactly as SPEC section 7.2 states.
+        """
+        if self._baseline is None:
+            return False
+        return self._session.request_count - self._baseline >= cap
+
+    def _admit(self, person_id: str) -> bool:
+        """Enqueue one neighbour as a terminal direct subject; True if added.
+
+        A candidate the pop-time contract cannot serve is skipped instead of
+        enqueued (same ``queue.would_serve`` verdict a pop would reach), in
+        either of two reproduced classes: the candidate's identity has no
+        default-key slot (a split-off second wife recorded as a suffixed
+        identity resolves ``None`` or to another same-named identity), or a
+        pedigree-collapse neighbour sits outside the ring (an in-law clause
+        reads only the parents of affinal spouses, so the parent of a
+        spouse that is in the ring through its own blood path is an
+        out-of-ring orphan).  Enqueueing either would wedge the sweep that
+        waits for the entry to be served (review required change 1) and
+        count a search that never happens; skipping is name-free and
+        honest, and the candidate keeps its byproduct/recall surface.
+        """
+        person = self._graph.get_person(person_id)
+        identity = _person_identity_key(person, self._variant_table)
+        if identity in self._visited_identities:
+            # Already searched (the ancestor's own spouse is normally the
+            # other parent, popped long before the fallback fires).
+            return False
+        if (
+            identity in self._terminal_subject_identities
+            or identity in self._admitted_identities
+        ):
+            # A recall seed / explicit subject / earlier fallback admission.
+            return False
+        entry = (
+            person.primary_given, person.primary_surname,
+            self._config.max_tree_search_depth,
+        )
+        resolved_id = self._queue.would_serve(entry)
+        if resolved_id is None or resolved_id != person.id:
+            self._logger.info(
+                "Ambiguity fallback: one flagged ancestor's neighbour is not "
+                "servable as a terminal subject (unresolvable or gate-refused "
+                "entry) and is skipped without a search (%d admitted in this run).",
+                self.enqueued,
+            )
+            return False
+        self._queue.append(entry)
+        self._terminal_subject_identities.add(identity)
+        self._admitted_identities.add(identity)
+        self._outstanding = identity
+        self._outstanding_name = entry
+        self.enqueued += 1
+        if self._baseline is None:
+            self._baseline = self._session.request_count
+        return True
+
+
 def run_crawl(
     config: CrawlConfig,
     logger: logging.Logger,
@@ -6457,6 +6929,12 @@ def run_crawl(
     recall_seeds, seed_stats = _recall_search_subjects(config, variant_table, logger)
 
     visited_identities: set[tuple[str, str]] = set()
+    # M093/S02/T05: the person nodes this run actually spent a search slot on.
+    # The post-crawl byproduct pass needs it (a person recorded from a fetched
+    # row but never searched is the byproduct class; a person searched before a
+    # late re-scope dropped them out of the ring must never be labelled "not
+    # searched").  It is a set membership test, not a re-derived proxy.
+    searched_person_ids: set[str] = set()
     # M085/S01: canonical identities enqueued as terminal direct search
     # subjects. A terminal subject is searched for its own facts, but the
     # hit is a leaf: process_search_hit must not derive further child
@@ -6508,15 +6986,76 @@ def run_crawl(
             seed_stats.fact_kind_count, seed_stats.partial_count,
         )
 
-    form_config = discover_form(session, logger)
-
     def _resolve_person_id(given: str, surname: str) -> str | None:
         key = person_identity_key(given, surname, variant_table)
         if not key.is_matchable:
             return None
         return graph._identity_index.get((key.given, key.surname, None))
 
-    queue: SearchQueue = SearchQueue(graph, config.search_strategy, resolve=_resolve_person_id)
+    # M093/S02 (SCOPE-01, admission case 2): explicit --search-subject
+    # identities are checked pre-flight -- after the root and every recorded
+    # person exist and before discover_form issues the first request.  An
+    # explicit subject whose person is out of the root-relative scope ring (or
+    # not recorded at all) is a run-stopping refusal: loud, not a silent skip
+    # and not a search.  ``allow_out_of_scope_subject`` is the documented route
+    # for deliberate out-of-scope targeting; it admits exactly those explicit
+    # subjects as terminal direct searches and turns the gate state into
+    # ``gated-override``.  Recall seeds are admission case 3 (refused and
+    # retained by the queue), never pre-flight-refused.
+    override_identities: set[tuple[str, str]] = set()
+    if not config.blood_eligibility_gate:
+        gate_scope = "full"
+    else:
+        gate_scope = "gated"
+        pre_flight_scope = blood_scope_ids(graph, root_person.id)
+        for subject_given, subject_surname in config.search_subjects:
+            subject_key = person_identity_key(subject_given, subject_surname, variant_table)
+            subject_identity = (subject_key.given, subject_key.surname)
+            subject_id = _resolve_person_id(subject_given, subject_surname)
+            if subject_id is not None and subject_id in pre_flight_scope:
+                continue
+            if not config.allow_out_of_scope_subject:
+                raise EligibilityRefusalError(
+                    "Eligibility refusal: an explicit search subject is outside "
+                    "the root's blood-affinal scope ring (blood relative, "
+                    "affinal spouse, or in-law parent) or is not recorded: "
+                    f"'{subject_given} {subject_surname}' "
+                    f"(canonical identity: {subject_identity[0]!r} {subject_identity[1]!r}). "
+                    "Use --allow-out-of-scope-subject to search this subject as "
+                    "a terminal direct subject, or --no-blood-eligibility-gate "
+                    "to restore the pre-gate traversal."
+                )
+            override_identities.add(subject_identity)
+            gate_scope = "gated-override"
+
+    form_config = discover_form(session, logger)
+
+    if config.blood_eligibility_gate:
+        # A pure, constant-time predicate: the ring is the memoized
+        # per-graph-version ``blood_scope_ids`` answer, so the late-discovered
+        # ripple of SPEC section 4 re-scopes a retained entry on the next pop
+        # with no queue surgery.  ``override_identities`` is the only addition
+        # -- the explicit subjects ``allow_out_of_scope_subject`` admitted.
+        overrides = frozenset(override_identities)
+
+        def _eligible(given: str, surname: str, person_id: str | None) -> bool:
+            key = person_identity_key(given, surname, variant_table)
+            if (key.given, key.surname) in overrides:
+                return True
+            if person_id is None:
+                return False
+            return person_id in blood_scope_ids(graph, root_person.id)
+
+        queue: SearchQueue = SearchQueue(
+            graph, config.search_strategy,
+            resolve=_resolve_person_id, eligible=_eligible,
+        )
+    else:
+        # Gate off: no predicate at all, so the queue is the pre-gate queue
+        # byte-for-byte (pop order, length and bool semantics unchanged).
+        queue: SearchQueue = SearchQueue(
+            graph, config.search_strategy, resolve=_resolve_person_id,
+        )
     queue.append((config.given_name, config.surname, 0))
     root_key = person_identity_key(config.given_name, config.surname, variant_table)
     root_identity = (root_key.given, root_key.surname)
@@ -6569,6 +7108,29 @@ def run_crawl(
             "Explicit search subjects: %d queued as terminal direct searches "
             "(%d duplicate(s) skipped).",
             len(explicit_subjects), len(config.search_subjects) - len(explicit_subjects),
+        )
+
+    # M093/S02/T06 (SCOPE-04, SPEC section 7): the bounded one-hop affinal
+    # ambiguity fallback.  Created after every other seeding path so the
+    # scheduler's own admission dedup sees this run's recall seeds and
+    # explicit subjects as already-terminal identities.  Only under the gate:
+    # it exists to compensate for the gate's same-name blindness, so with the
+    # rollback flag set it never runs and the ungated traversal is the
+    # pre-gate traversal exactly.  ``None`` under the rollback, so the
+    # per-iteration step below is skipped rather than consulting a dead
+    # scheduler.
+    fallback: _AmbiguityFallbackScheduler | None = None
+    if config.blood_eligibility_gate:
+        fallback = _AmbiguityFallbackScheduler(
+            config=config,
+            session=session,
+            graph=graph,
+            root_id=root_person.id,
+            variant_table=variant_table,
+            queue=queue,
+            terminal_subject_identities=terminal_subject_identities,
+            visited_identities=visited_identities,
+            logger=logger,
         )
 
     if state is not None:
@@ -6627,6 +7189,17 @@ def run_crawl(
                 seeded, skipped_non_matchable,
             )
 
+        # M093/S02/T06 (SCOPE-04, SPEC section 7): the ambiguity fallback is a
+        # per-iteration step -- it reads the graph the last search just
+        # mutated, so an identity split recorded while processing a hit flags
+        # its direct ancestor one iteration later.  Runs before the
+        # queue-emptiness check (like the phase-2 transition) so an iteration
+        # that drained the queue can still be reseeded, and never once the
+        # hard stop is latched.  The trigger scan is version-memoized, so an
+        # iteration with no counter change costs one memo lookup.
+        if fallback is not None and not budget_exhausted:
+            fallback.step()
+
         if not queue or budget_exhausted:
             break
 
@@ -6654,6 +7227,7 @@ def run_crawl(
         visited_identities.add(identity)
 
         person = graph.get_or_create_person(given, surname, variant_table, depth)
+        searched_person_ids.add(person.id)
         # D076 seed provenance: a live review recall named this person,
         # keyed by the filed name the queue was seeded with (same raw
         # tuple). The fact_id is a content digest (INV-05-safe); the recall
@@ -6964,6 +7538,25 @@ def run_crawl(
             completed_parent_pairs,
         )
 
+    # M093/S02/T05 (SCOPE-03): post-crawl byproduct recording, after every
+    # graph-mutating pass (reconcile_family_consistency, the spouse/surname
+    # passes, the register parent-pair completion) and before the read-only
+    # census/artefacts and the exports.  A person the fetched documents named
+    # but the gate never searched keeps the node and row facts the extraction
+    # path already gave them and gains exactly one explanatory note; the pass
+    # receives no queue, so "never a search slot" is structural rather than
+    # disciplinary.  Skipped entirely under the rollback: with no eligibility
+    # scope in force an unsearched person must not be labelled as excluded, and
+    # the ungated export stays byte-identical to the pre-gate one.  The ring it
+    # reads is the final per-version memo answer, so a late-discovered blood
+    # relative who re-scoped a pending entry is judged by the ring the run
+    # finished with, not the one it started with.
+    byproduct_notes = 0
+    if config.blood_eligibility_gate:
+        byproduct_notes = record_out_of_scope_byproducts(
+            graph, root_person.id, searched_person_ids, logger,
+        )
+
     # M043/S01: read-only kinship census of the finished graph. Diagnostic
     # only -- it mutates nothing and can never fail the crawl (the helper
     # catches and logs). Counts always; the per-person detail is opt-in
@@ -7145,6 +7738,69 @@ def run_crawl(
     except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
         logger.warning(
             "Run summary failed (%s: %s); continuing without it.",
+            type(exc).__name__, exc,
+        )
+
+    # M093/S02: persist the counts-only blood-scope gate record beside the
+    # other terminal artefacts -- for gated AND ungated runs, because it
+    # describes the run rather than the policy.  The four ring counts come from
+    # the same memoized ``blood_scope_counts`` answer the gate's
+    # ``blood_scope_ids`` reads, so the artefact and the gate cannot disagree;
+    # ``excluded_candidates`` is the queue's refused-name accumulator at loop
+    # exit and is never subtracted from ``total`` (a refused name can still be
+    # admitted by the section-4 ripple).  ``byproduct_notes`` is the byproduct
+    # pass's own returned count and ``fallback_searches`` the ambiguity
+    # scheduler's SERVED-admission count -- admissions whose search actually
+    # ran, so an abandoned (un-servable) admission never reports a search
+    # it did not spend (0 under the rollback, where the scheduler never
+    # runs); ``fallback_cap`` is the configured bound.  Counts plus one enum
+    # only (INV-05).  Same failure contract as the run summary: one WARNING,
+    # never a failed crawl.
+    # A crawl that exits through ``__bool__`` (an all-refused tail) or a
+    # budget break never pops again, so the loop exit records every still-
+    # pending refusal once (review required change 5): the artefact stops
+    # depending on how deep the last serving walk reached.
+    queue.record_pending_refusals()
+    try:
+        scope_path = (
+            config.output_dir / f"{config.export_base_name}{SCOPE_SUMMARY_SUFFIX}"
+        )
+        ring_blood, ring_affinal, ring_in_law, ring_total = blood_scope_counts(
+            graph, root_person.id,
+        )
+        fallback_searches = fallback.served if fallback is not None else 0
+        scope_summary = write_scope_summary(
+            {
+                "gate_scope": gate_scope,
+                "blood": ring_blood,
+                "affinal": ring_affinal,
+                "in_law_parents": ring_in_law,
+                "total": ring_total,
+                "excluded_candidates": len(queue.excluded_names),
+                "byproduct_notes": byproduct_notes,
+                "fallback_searches": fallback_searches,
+                "fallback_cap": config.ambiguity_fallback_max_requests,
+            },
+            scope_path,
+        )
+        logger.info(
+            "Wrote scope summary: %s (gate_scope %s, %d blood + %d affinal + "
+            "%d in-law = %d in scope, %d excluded candidate name(s), %d "
+            "byproduct note(s), %d fallback search(es), fallback cap %d)",
+            scope_path,
+            scope_summary["gate_scope"],
+            scope_summary["blood"],
+            scope_summary["affinal"],
+            scope_summary["in_law_parents"],
+            scope_summary["total"],
+            scope_summary["excluded_candidates"],
+            scope_summary["byproduct_notes"],
+            scope_summary["fallback_searches"],
+            scope_summary["fallback_cap"],
+        )
+    except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+        logger.warning(
+            "Scope summary failed (%s: %s); continuing without it.",
             type(exc).__name__, exc,
         )
 

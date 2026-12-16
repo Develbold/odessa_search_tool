@@ -61,12 +61,10 @@ from pathlib import Path
 
 import pytest
 
-from odessa_tool import cli, crawl, extraction, registers, review_replay, review_harness as rh
-from odessa_tool import review_verdicts
-from odessa_tool import sanity
+from odessa_tool import cli, crawl, extraction, registers, review_replay, review_verdicts, sanity
+from odessa_tool import review_harness as rh
 from odessa_tool.graph import _composite_identity_suffix
 from odessa_tool.models import DeathContext, SearchHit
-from odessa_tool.review_export import _document_filename
 from odessa_tool.review_verdicts import VerdictStore
 
 _FGS_URL = "https://example.invalid/fgs_doc.txt"
@@ -170,13 +168,21 @@ def exported(monkeypatch, tmp_path: Path) -> types.SimpleNamespace:
     it, like review-serve), so a real harness invocation runs with no
     file handler -- the in-process leftover would otherwise capture the
     replay's register-refusal DEBUG lines into the CLI's log file and
-    muddy the annotation-only proof."""
+    muddy the annotation-only proof.
+
+    The crawl runs with ``--no-blood-eligibility-gate``: this battery pins
+    the pre-gate (M004-era) recall answers, and the M093 gate is default-on,
+    so an ungated run is the battery's own contract -- the scope artefact it
+    writes then records the ``full`` posture, and the harness's run-summary
+    inference stays out of the way (``_full posture -> None``).
+    """
     import logging
 
     _stub_transport(monkeypatch)
     assert cli.main([
         "--given", "Wilhelm", "--surname", "Gruneberg",
         "--contact", "test@example.invalid",
+        "--no-blood-eligibility-gate",
         "--output-dir", str(tmp_path), "--yes",
     ]) == 0
     odessa_logger = logging.getLogger("odessa")
@@ -309,6 +315,7 @@ def test_baseline_honesty_reproduces_the_export_derivation(exported):
         "incorrect": 5, "still_wrong": 5, "fixed": 0, "unreplayable": 0,
         "correct": 3, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
     for fact_id in incorrect_ids:
         case = _case_by_fact_id(report, fact_id)
@@ -331,7 +338,7 @@ def test_counts_summary_line_comes_first_and_json_is_comment_free(exported):
     assert first_line == (
         "review harness: 5 incorrect verdict(s): 5 still-wrong, 0 fixed, 0 unreplayable; "
         "3 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s); "
-        "0 recall report(s): 0 still-missing, 0 now-found "
+        "0 recall report(s): 0 still-missing, 0 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     # Per-case lines follow, keyed by name-free fact ids, and carry the
@@ -339,13 +346,28 @@ def test_counts_summary_line_comes_first_and_json_is_comment_free(exported):
     assert any("off by a decade" in line for line in human.splitlines()[1:])
 
     payload = json.loads(rh.format_json(report))
-    assert payload["schema_version"] == 4
+    assert payload["schema_version"] == 5
     assert payload["counts"] == report.counts
     assert [c["fact_id"] for c in payload["cases"]] == sorted(
         c["fact_id"] for c in payload["cases"]
     )
     assert "comment" not in rh.format_json(report), "--json is comment-free"
     assert "off by a decade" not in rh.format_json(report)
+
+
+def test_report_schema_version_bumped_for_the_out_of_scope_count(exported):
+    """REPORT_SCHEMA_VERSION 5 (M093/S03, SPEC 13.3): the machine report says
+    5 and its counts dict carries ``recall_out_of_scope`` beside the version
+    -- a new count without a bump would change a pinned-version report
+    silently."""
+    _file_base_verdicts(exported)
+    report = rh.run_harness(exported.index_path)
+
+    assert rh.REPORT_SCHEMA_VERSION == 5
+    payload = json.loads(rh.format_json(report))
+    assert payload["schema_version"] == 5
+    assert payload["counts"]["recall_out_of_scope"] == 0
+    assert payload["counts"]["still_missing"] == 0
 
 
 # ----------------------------------------------------------------------
@@ -390,7 +412,7 @@ def test_refinement_flips_exactly_one_verdict_to_fixed(exported, monkeypatch):
     assert report.counts["still_wrong"] == 4
     assert report.counts["fixed"] == 1
     assert report.counts["correct"] == 3
-    for fact_id, comment in incorrect_ids.items():
+    for fact_id, _comment in incorrect_ids.items():
         if fact_id == target:
             continue
         assert _case_by_fact_id(report, fact_id).status == rh.STATUS_STILL_DERIVED
@@ -636,6 +658,7 @@ def test_replayability_branches_hand_built_index(tmp_path):
         "incorrect": 6, "still_wrong": 1, "fixed": 2, "unreplayable": 3,
         "correct": 1, "regressions": 1, "unknown": 1,
         "missing": 0, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
     # The regression case's cited document was stored and whole: the
     # flag is only earned when the replay could honestly rule the fact
@@ -886,6 +909,7 @@ def test_empty_store_and_cleared_tombstone(exported):
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 0,
         "correct": 0, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
     assert rh.format_report(empty).startswith("review harness: 0 incorrect verdict(s)")
 
@@ -1286,6 +1310,7 @@ def test_warning_kinds_classify_at_baseline(judged):
         "incorrect": 6, "still_wrong": 6, "fixed": 0, "unreplayable": 0,
         "correct": 1, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
     # The fact verdict classifies exactly as before ("still derived",
     # never "still linked" -- the fact question did not change).
@@ -1334,7 +1359,7 @@ def test_counts_summary_line_names_the_warning_measurement(judged):
     assert first_line == (
         "review harness: 2 incorrect verdict(s): 2 still-wrong, 0 fixed, "
         "0 unreplayable; 0 correct verdict(s): 0 no-longer-derived; "
-        "0 unknown fact id(s); 0 recall report(s): 0 still-missing, 0 now-found "
+        "0 unknown fact id(s); 0 recall report(s): 0 still-missing, 0 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     sheet_line = next(
@@ -1556,6 +1581,7 @@ def test_class1_d050a_demo_wrong_relative_routes_to_split_identity(
     correctness is proven by the visit_conflict note being present after the
     fix and by the zero-regression property on the correct spouse edge."""
     import logging
+
     from odessa_tool import graph as _graph
 
     _URL_C = "https://example.invalid/cls1_correct.txt"
@@ -1674,6 +1700,7 @@ def test_class3_plurality_demo_majority_value_fixed_over_keep_first(
     to '1896' and by the zero-regression direction on the correct birth-place.
     Pool names only (INV-05): Karl/Fischer, pool-legal given names."""
     import logging
+
     from odessa_tool import graph as _graph
 
     _D1 = "https://example.invalid/cls3_doc1.txt"
@@ -2490,6 +2517,7 @@ def test_lifespan_flag_with_no_replayed_person_is_not_derived(tmp_path):
         "incorrect": 1, "still_wrong": 1, "fixed": 0, "unreplayable": 0,
         "correct": 1, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
 
 
@@ -2503,7 +2531,6 @@ def test_truncation_gate_blocks_lift_claims_but_reproduced_rejections_still_repo
     derived from readable stored text; no gate applies to it)."""
     cut_url = "https://example.invalid/warn_e_cut.txt"
     cut_text = "husband:   Gruneberg       Wilhelm          15 Dec 1895\n"
-    sheet_text = _WARN_SHEET_TEXT  # reproduces the Gustav->Wilhelm sheet rejection
     wid_sheet = "warn/P1/" + hashlib.sha1(
         ("P1\x00Not linked as parent-child to Gustav Gruneberg: parent/child birth-year gap "
          "of 85y exceeds the plausible maximum (75y) (pattern "
@@ -2601,6 +2628,7 @@ def test_run_harness_builds_no_whole_graph_replay_without_warning_verdicts(
         "incorrect": 5, "still_wrong": 5, "fixed": 0, "unreplayable": 0,
         "correct": 3, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
 
 
@@ -2693,6 +2721,7 @@ def test_run_harness_builds_no_derivation_index_without_fact_verdicts(
         "incorrect": 1, "still_wrong": 1, "fixed": 0, "unreplayable": 0,
         "correct": 1, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
 
 
@@ -3226,6 +3255,7 @@ def test_recall_parent_child_direction_is_ordered_and_symmetric_types_found(tmp_
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 1,
         "correct": 0, "regressions": 0, "unknown": 0,
         "missing": 4, "still_missing": 1, "now_found": 2,
+        "recall_out_of_scope": 0,
     }
 
 
@@ -3279,6 +3309,7 @@ def test_truncation_gate_gates_recall_now_found_but_still_missing_still_reports(
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 1,
         "correct": 0, "regressions": 0, "unknown": 0,
         "missing": 2, "still_missing": 1, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
 
 
@@ -3313,6 +3344,7 @@ def test_recall_partial_name_and_unknown_person_are_honest_unreplayable(tmp_path
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 4,
         "correct": 0, "regressions": 0, "unknown": 0,
         "missing": 4, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
 
 
@@ -3371,6 +3403,7 @@ def test_malformed_recall_counts_fold_into_the_shared_unreplayable_bucket(tmp_pa
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 1,
         "correct": 0, "regressions": 0, "unknown": 0,
         "missing": 2, "still_missing": 1, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
 
 
@@ -3396,6 +3429,7 @@ def test_cleared_recall_tombstone_drops_the_report(exported):
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 0,
         "correct": 0, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
 
 
@@ -3436,6 +3470,7 @@ def test_recall_counts_semantics_pin_and_summary_line(exported):
         "incorrect": 1, "still_wrong": 1, "fixed": 0, "unreplayable": 2,
         "correct": 1, "regressions": 0, "unknown": 1,
         "missing": 5, "still_missing": 2, "now_found": 1,
+        "recall_out_of_scope": 0,
     }
     assert _case_by_fact_id(report, sib["fact_id"]).status == rh.STATUS_STILL_MISSING
     assert _case_by_fact_id(report, xav["fact_id"]).status == rh.STATUS_STILL_MISSING
@@ -3447,13 +3482,13 @@ def test_recall_counts_semantics_pin_and_summary_line(exported):
     assert first_line == (
         "review harness: 1 incorrect verdict(s): 1 still-wrong, 0 fixed, "
         "2 unreplayable; 1 correct verdict(s): 0 no-longer-derived; "
-        "1 unknown fact id(s); 5 recall report(s): 2 still-missing, 1 now-found "
+        "1 unknown fact id(s); 5 recall report(s): 2 still-missing, 1 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     # The JSON stays comment-free and name-free (recall ids are content
     # digests; the person kind carries no field/value at all).
     payload = json.loads(rh.format_json(report))
-    assert payload["schema_version"] == 4
+    assert payload["schema_version"] == 5
     for name in ("Emil", "Xavier", "Peter", "Anna", "Gruneberg", "brother Emil", "wrong decade"):
         assert name not in rh.format_json(report), f"--json must stay name/comment-free: {name}"
     recall_cases = [c for c in payload["cases"] if c["kind"] == "recall"]
@@ -3490,6 +3525,7 @@ def test_run_harness_builds_no_derivation_index_for_a_recall_only_corpus(
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 0,
         "correct": 0, "regressions": 0, "unknown": 0,
         "missing": 1, "still_missing": 1, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
 
 

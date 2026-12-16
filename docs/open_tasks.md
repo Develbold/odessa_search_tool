@@ -13096,3 +13096,180 @@ counts-only; the live healing itself remains the operator's step.
    113's milestone decision). Record the count here as open work rather than
    weakening the certificate; no `http_error` has been observed in any warm
    round so far (live corpus: 4,827 kept + 6,967 empty + 0 error).
+
+### 114.1 addendum — the operator warm continuation: the closure finding and a corrected loop reading (2026-12-14)
+
+The loop was continued by the operator on 2026-12-13/14 (v0.7.0 tree) on the pinned
+review subject, into the operator checkout's `.odessa_cache`. Per-round artifacts
+live under `odessa_results/M092_rewarm_record/` (gitignored; per round a
+`misses.jsonl`, plus `replay.json`/`warm.json` reports and a `miss_count.txt`).
+No names, places or document text below; the counts are measured.
+
+**Rounds completed** (section-114 recipe; the last used `--max-requests 100000`):
+
+| pass | searched people | graph people | category searches | cache-served | not-in-cache (live / warm-need) | requests used |
+|---|---|---|---|---|---|---|
+| 2026-12-11 standing corpus (live, pre-v0.7.0) | (not recorded) | 21,765 | 11,794 | 30,356 | 5,041 | 5,041 |
+| continuation r1 (budget 5,000) | 1,129 | 26,281 | 18,066 | 50,177 | 5,049 | 5,048 |
+| continuation r2 (budget 5,000) | 1,289 | 32,365 | 20,630 | 57,878 | 5,049 (5,028 unique) | 5,048 |
+| continuation fullmap (budget 100,000) | 3,714 | 45,892 | 59,434 | 79,302 | 100,049 (100,012 unique POST, 3 unique GET) | 100,048 |
+
+**Warm passes.** Round-A warm healed all 5,049 recorded entries (two resumable
+passes; 5,041 unique, `http_error=0`, `network_failed=0`). Round-B warm healed
+all 5,049 (5,028 unique + 21 already-cached duplicate lines; 0/0 again). About
+10,069 unique search POSTs ran live in total, at the 1.0 s delay through the
+real `PoliteSession`. The warm/record key identity is confirmed twice by
+subsequent replays serving the healed forms (cache hits 50,177 -> 55,222 on the
+abort certificate; 57,878 -> 79,302 into the fullmap pass).
+
+**The continuation inventories are new, not tails.** r2's 5,028 unique forms
+share zero identities with r1's 5,041: each completed/healed round unlocks ~160
+further searched people (~5,000 forms) — per-round discovery under the clamp,
+not a shrinking tail.
+
+**Corrected readings of this section's own round counts.**
+
+- An `empty404` miss consumes a request slot, so a completed record round's miss
+  count is the **budget clamp** (5,048 used at budget 5,000; 100,048 at
+  100,000), not a convergence signal.
+- The section-114 round-2 record (386 misses) was a **crash-truncated partial
+  traversal** (it is the round that exposed the `split_full_name` crash): it
+  never completed. The recorded trend 5,049 -> 386 -> 48 therefore mixed a
+  partial with completed clamped rounds and **overstated convergence**; both
+  completed rounds (round 1 and round 3) ended clamped at 5,049.
+- The 2026-12-12 morning engine's form set is **wholly disjoint** from the
+  evening engine's: `round1_misses.jsonl` (5,040 unique) and
+  `round3_misses.jsonl` (5,041 unique) share zero form identities. The engine
+  change between the two rounds replaced the request set wholesale — so the
+  matching miss counts are a clamp artifact, not corroboration — and the
+  section-114 round-1 warm healed forms the current engine no longer requests.
+- The section-114 round-3 recording was never warmed (no `round3_warm.json`
+  under `M092_rounds/`); this continuation heated that inventory (identical to
+  continuation r1) in full.
+
+**Closure finding.** The fullmap pass still ended at its (raised) budget line
+with **100,049** misses recorded: the remaining inventory exceeds 100,000
+entries. Every category search issues 3 POSTs (5,049/1,686 error-category
+searches in r2; 100,049/33,466 in fullmap — both measures ~3.0), i.e. ~48 POSTs
+per searched person (59,434 x 3 / 3,714). Across the enriching rounds the
+marriage-reachable graph grew 21,765 -> 26,281 -> 32,365 -> 45,892 people, where
+the survey-of-corpus note measures the site at ~46,000 individuals — the
+traversal closure has become the corpus itself ("connected only through
+marriage" alone: 34,416). Warming the remaining inventory is of order 2x10^5
+live POSTs (~3-5 days at the 1.0 s delay); no further warm ran after round B,
+pending an operator decision. Also new: 3 unique document-GET misses (5 recorded
+lines) appeared for the first time — documents reachable only through healed
+search content; the warmer heals GETs identically.
+
+**Current state.** The operator cache fully covers the r1 and r2 inventories
+(both warm reports exit 0) and does NOT cover the fullmap inventory. The
+certificate attempt of 2026-12-13 15:33 (section-114 posture, budget 5,000)
+aborted honestly 2h02m in (55,222 hits, 1 miss, exit 1). Both aborted attempts
+are preserved under the directory as `replay_report.aborted.v0.7.0.json` (the
+morning's) and `replay_report.aborted.pre-m093.json` (the afternoon's, which
+had held the canonical `replay_report.json` path); M093/S03 moved the latter
+aside because the canonical pin is a zero-miss certificate and the pinned
+contract test loud-skips on file absence only, never on a stale report's shape.
+A green M092 certificate at this posture is economically out of reach for
+this subject without an operator decision. Open, owned alternatives (pick up
+here): (a) re-pin the operator posture smaller (e.g. the section-89 recorded
+depth-1 posture) and re-measure its closure; (b) review the engine's
+marriage-cascade eligibility expansion as an engine finding — the standing
+corpus's traversal grew 11,794 -> 59,434 category searches across the release;
+(c) decide and schedule the
+full-inventory warm explicitly against the site-posture question; (d) hold the
+cache at the r1+r2 state and carry the certificate as open work, with
+`--on-miss empty404` replays understood to self-degrade. The scratch exports
+under `M092_rewarm_record/` (~4 GB) are regenerable from the gitignored state.
+
+The scope-sizing measurement behind alternative (a) is reproducible offline via
+`scripts/measure_blood_scope.py` (counts-only, INV-05): in-scope 467 (322 blood
++ 69 affinal + 76 in-law parents), 8.0x request reduction, warm delta 880 forms,
+ancestors 8/8 covered by in-scope searches alone.
+
+## 115. M093/S04 measured record: the blood-eligibility gate's offline validation (2026-12-15)
+
+This section records the M093 validation measurement: the gate's scope ring, the
+ancestor-recall pre-check and the new per-ancestor completeness report, re-derived
+by named functions over the operator state with **zero live requests by
+construction**. Counts, class names and enum spellings only -- no subject, person,
+place, URL or document text (INV-05). The instrument is
+`scripts/measure_blood_scope.py`: it reads the fullmap record round's
+kinship/relationships/people CSVs, its recorded-misses JSONL and search log, plus
+the warm `.odessa_cache`, and issues no request at all. Run on 2026-12-15 with its
+defaults (fullmap dir `odessa_results/M092_rewarm_record/fullmap`, cache
+`.odessa_cache`): exit code 0 in 33 s. Section F of its output is the new
+completeness report; sections A-E are unchanged for unchanged inputs.
+
+**The measured record** (the boundary-draft ledger template, filled):
+
+| field | value |
+| --- | --- |
+| `gate_scope` | `gated` (modelled by the ring definition; no gated run report exists -- see below) |
+| scope blood | 322 |
+| scope affinal | 69 |
+| `scope_in_law_parents` | 76 |
+| scope total | 467 (322 + 69 + 76) |
+| ancestors recovered | 8 of 8 |
+| fallback searches | not measured (gated-run artefact key; no gated run of the pinned subject) |
+| byproduct notes | not measured (same reason) |
+| replay cache hits | not measured (no gated replay report) |
+| replay misses | not measured (same reason) |
+| replay live requests | not measured (same reason) |
+| exit code | 0 (the measurement script; the replay's own exit code is unmeasured) |
+| certificate path | `odessa_results/M092_certificate/replay_report.json` (absent: the pin is deliberately vacated, section 114.1) |
+
+**What the measurement says.** The ring reproduces the locked definition exactly:
+467 people = 322 blood (including the subject) + 69 affinal spouses + 76 in-law
+parents. The fullmap traversal searched 3,714 people, of which 251 matched an
+in-scope name form and 3,463 did not; at the measured 48 POSTs per person the
+gated shape is 467 x 48 = 22,416 POSTs against the traversal's measured 179,351
+requests, the 8.0x reduction the design targets. The gated warm delta is 880
+unique in-scope miss forms (~25 min at the 1.0 s delay, and an upper bound:
+name matching cannot tell same-named people apart). Ancestor recall is full: 8
+ancestors in the line (2 parents, 4 grandparents, 2 great-grandparents), 16
+distinct citing documents, 8 of 8 fully in-scope-covered, 0 partially covered, 0
+uncovered, **0 at-risk citing documents** -- every citing document is listed by at
+least one cached search issued under an in-scope name form.
+
+**Per-ancestor completeness** (SPEC section 7.3's vocabulary, one composite status
+per ancestor inside the generation bounds; 8 ancestors):
+
+| status | ancestors |
+| --- | --- |
+| `parent-pair-cited` | 3 |
+| `searched-exhaustively` | 3 |
+| `still-ambiguous-after-fallback` | 2 |
+
+The composite status puts the parent pair first, so the three parent-pair-cited
+ancestors carry the still-ambiguous ambiguity axis underneath: on the ambiguity
+axis alone 5 of 8 are still ambiguous and 3 are searched exhaustively. The
+residual is exactly the two flagged ancestors whose parent pair is not cited --
+the accepted same-name residual of D-07, reported rather than guessed (INV-02).
+
+**Not measured, and why.** No gated crawl has run on the pinned subject, so the
+five gated-run/provenance keys above (`gate_scope` as a *recorded* run posture,
+`fallback_searches`, `byproduct_notes`, and the replay counters) have no artefact
+to read; the export this measurement consumes is an ungated fullmap round whose
+schema predates the scope artefact. The pinned certificate path is deliberately
+vacant (section 114.1 moved the pre-M093 aborted report aside), and the two
+preserved reports on that path are pre-schema-5 aborted replays of the pre-gate
+posture, not gated certificates. The gated ring intersects the fullmap miss
+inventory in 880 in-scope forms that are not in the cache, so a zero-miss gated
+replay needs that small warm first (880 POSTs, unlike the ~2x10^5 full-closure
+warm D-06 excludes); the gated certificate is therefore reachable but not yet
+reached, and this record does not claim a green one.
+
+**D-06 non-goal (recorded with the milestone's non-goals).**
+
+> The full-closure cache warm is a deliberately unscheduled non-goal. It is of
+> order 2x10^5 live POSTs against the site, reachable only by turning the gate
+> off, and no phase of this milestone schedules it. The gate exists to make the
+> certificate economically reachable; warming the closure it excludes would
+> undo that argument rather than complete it.
+
+The milestone's other non-goals: INV-02 similarity/phonetic matching (an
+invariant -- merging real people is worse than leaving duplicates for a human to
+merge); category pruning to parent-pair-carrying formats and name-form pruning
+(a future milestone); and raising the kinship degree horizon (separate engine
+work, KIN-01). The gate changes none of the three.

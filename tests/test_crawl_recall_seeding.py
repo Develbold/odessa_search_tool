@@ -46,6 +46,12 @@ def _config(tmp_path, given: str = _ROOT[0], surname: str = _ROOT[1]) -> CrawlCo
         contact="test@example.invalid",
         output_dir=tmp_path,
         fetch_full_documents=False,
+        # Orthogonal eligibility axis: these tests pin recall-seed seeding,
+        # and a review recall is by definition often not yet recorded -- the
+        # blood-affinal gate's admission case 3 refuses and retains exactly
+        # those. Run the documented field rollback so the seed semantics are
+        # tested in their pre-gate form.
+        blood_eligibility_gate=False,
     )
 
 

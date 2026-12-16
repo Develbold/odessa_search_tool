@@ -101,12 +101,14 @@ _BASELINE_COUNTS = {
     "incorrect": 5, "still_wrong": 5, "fixed": 0, "unreplayable": 0,
     "correct": 3, "regressions": 0, "unknown": 0,
     "missing": 0, "still_missing": 0, "now_found": 0,
+    "recall_out_of_scope": 0,
 }
 
 _REFINED_COUNTS = {
     "incorrect": 5, "still_wrong": 4, "fixed": 1, "unreplayable": 0,
     "correct": 3, "regressions": 0, "unknown": 0,
     "missing": 0, "still_missing": 0, "now_found": 0,
+    "recall_out_of_scope": 0,
 }
 
 
@@ -374,7 +376,7 @@ def test_baseline_engine_unchanged_every_incorrect_verdict_still_wrong(reviewed,
     assert human.splitlines()[0] == (
         "review harness: 5 incorrect verdict(s): 5 still-wrong, 0 fixed, 0 unreplayable; "
         "3 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s); "
-        "0 recall report(s): 0 still-missing, 0 now-found "
+        "0 recall report(s): 0 still-missing, 0 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     for fact_id, comment in reviewed.comments.items():
@@ -388,7 +390,7 @@ def test_baseline_engine_unchanged_every_incorrect_verdict_still_wrong(reviewed,
 
     json_out = _run_harness(capsys, reviewed.index_path, json_mode=True)
     payload = json.loads(json_out)
-    assert payload["schema_version"] == 4
+    assert payload["schema_version"] == 5
     assert payload["counts"] == _BASELINE_COUNTS
     assert [case["status"] for case in payload["cases"]] == [
         rh.STATUS_STILL_DERIVED
@@ -430,7 +432,7 @@ def test_refinement_drops_exactly_one_still_wrong_case(reviewed, monkeypatch, ca
     assert human.splitlines()[0] == (
         "review harness: 5 incorrect verdict(s): 4 still-wrong, 1 fixed, 0 unreplayable; "
         "3 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s); "
-        "0 recall report(s): 0 still-missing, 0 now-found "
+        "0 recall report(s): 0 still-missing, 0 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     assert f"-> {rh.STATUS_FIXED}" in _case_line(human, reviewed.p1_birth_year)
@@ -464,7 +466,7 @@ def test_deliberately_broken_engine_returns_the_counts_to_baseline(reviewed, mon
     assert human.splitlines()[0] == (
         "review harness: 5 incorrect verdict(s): 5 still-wrong, 0 fixed, 0 unreplayable; "
         "3 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s); "
-        "0 recall report(s): 0 still-missing, 0 now-found "
+        "0 recall report(s): 0 still-missing, 0 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     assert f"-> {rh.STATUS_STILL_DERIVED}" in _case_line(human, reviewed.p1_birth_year)
@@ -498,7 +500,7 @@ def test_changed_value_refinement_reports_derived_now(reviewed, monkeypatch, cap
     assert human.splitlines()[0] == (
         "review harness: 5 incorrect verdict(s): 4 still-wrong, 1 fixed, 0 unreplayable; "
         "3 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s); "
-        "0 recall report(s): 0 still-missing, 0 now-found "
+        "0 recall report(s): 0 still-missing, 0 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     line = _case_line(human, reviewed.p6_birth_year)
@@ -620,7 +622,7 @@ def test_cli_review_harness_classifies_warning_verdicts_with_the_new_statuses(
     warn_reviewed, capsys,
 ):
     """A real ``review-harness --json`` run over the warning corpus: exit
-    0, valid JSON, schema_version 4, the warning cases classified with
+    0, valid JSON, schema_version 5, the warning cases classified with
     the new statuses (still_rejected at baseline; the identity-split
     note also still_rejected now that it has a replay question), fact
     cases unchanged, and comment-free stdout."""
@@ -648,11 +650,12 @@ def test_cli_review_harness_classifies_warning_verdicts_with_the_new_statuses(
 
     json_out = _run_harness(capsys, warn_reviewed.index_path, json_mode=True)
     payload = json.loads(json_out)
-    assert payload["schema_version"] == 4
+    assert payload["schema_version"] == 5
     assert payload["counts"] == {
         "incorrect": 4, "still_wrong": 4, "fixed": 0, "unreplayable": 0,
         "correct": 1, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
     warn_cases = {case["fact_id"]: case for case in payload["cases"] if case["kind"] == "warning"}
     assert set(warn_cases) == {sheet_rej, visit_conflict, identity, lifespan}
@@ -676,7 +679,7 @@ def test_cli_review_harness_classifies_warning_verdicts_with_the_new_statuses(
     assert human.splitlines()[0] == (
         "review harness: 4 incorrect verdict(s): 4 still-wrong, 0 fixed, 0 unreplayable; "
         "1 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s); "
-        "0 recall report(s): 0 still-missing, 0 now-found "
+        "0 recall report(s): 0 still-missing, 0 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     assert "false positive rejection" in human
@@ -689,27 +692,37 @@ def test_cli_review_harness_classifies_warning_verdicts_with_the_new_statuses(
 _RECALL_COMMENT = "recall demo: brother Emil b. 1927 missing from the export"
 
 
-@pytest.fixture()
-def recall_reviewed(monkeypatch, tmp_path: Path, capsys) -> types.SimpleNamespace:
-    """A real CLI-built export over the standard stub-transport corpus,
-    with one missing-sibling recall report filed through the REAL store
-    API (record_recall_person).  The CLI's DEBUG log-file handler is
-    detached afterwards (MEM103) and the crawl leg's console output is
+def _recall_export(monkeypatch, tmp_path: Path, capsys, *, gate_off: bool) -> types.SimpleNamespace:
+    """A real CLI-built export over the standard stub-transport corpus, with
+    one missing-sibling recall report filed through the REAL store API
+    (record_recall_person).  ``gate_off`` runs the crawl leg with the M093
+    rollback: these are pre-gate answer-semantics tests, so their runs record
+    the ``full`` posture and the harness's scope-inference stays out of the
+    way (a gated fixture would answer the out-of-ring Emil ``out_of_scope``
+    -- that surface has its own pin below).  The CLI's DEBUG log-file handler
+    is detached afterwards (MEM103) and the crawl leg's console output is
     consumed here so each test's readouterr sees only its own
     review-harness invocation."""
     _stub_transport(monkeypatch)
-    assert cli.main([
+    # Distinct output directories: two fixtures of one test share pytest's
+    # tmp_path, and both terminal artefacts (index + scope summary) would
+    # otherwise overwrite each other's run posture.
+    output_dir = tmp_path / ("ungated" if gate_off else "gated")
+    argv = [
         "--given", "Wilhelm", "--surname", "Gruneberg",
         "--contact", "test@example.invalid",
-        "--output-dir", str(tmp_path), "--formats", "review", "--yes",
-    ]) == 0
+        "--output-dir", str(output_dir), "--formats", "review", "--yes",
+    ]
+    if gate_off:
+        argv.append("--no-blood-eligibility-gate")
+    assert cli.main(argv) == 0
     odessa_logger = logging.getLogger("odessa")
     for handler in list(odessa_logger.handlers):
         odessa_logger.removeHandler(handler)
         handler.close()
     capsys.readouterr()  # drop the crawl leg's console output
 
-    index_path = tmp_path / _INDEX_NAME
+    index_path = output_dir / _INDEX_NAME
     assert index_path.is_file(), "the CLI run must produce the review index"
     index = json.loads(index_path.read_text(encoding="utf-8"))
     p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
@@ -719,6 +732,19 @@ def recall_reviewed(monkeypatch, tmp_path: Path, capsys) -> types.SimpleNamespac
         anchor_person_id=p1["id"], comment=_RECALL_COMMENT,
     )
     return types.SimpleNamespace(index_path=index_path, index=index, recall=rec, p1=p1)
+
+
+@pytest.fixture()
+def recall_reviewed(monkeypatch, tmp_path: Path, capsys) -> types.SimpleNamespace:
+    return _recall_export(monkeypatch, tmp_path, capsys, gate_off=True)
+
+
+@pytest.fixture()
+def recall_reviewed_gated(monkeypatch, tmp_path: Path, capsys) -> types.SimpleNamespace:
+    """The same export built by a DEFAULT-ON gated crawl leg: the run records
+    its own gated posture artefact beside the index, so the harness's
+    run-summary inference (review required change 2) is live."""
+    return _recall_export(monkeypatch, tmp_path, capsys, gate_off=False)
 
 
 def _install_sibling_rule(monkeypatch) -> None:
@@ -745,21 +771,22 @@ def _install_sibling_rule(monkeypatch) -> None:
     monkeypatch.setattr(crawl, "extract_relatives", sibling_rule)
 
 
-def test_cli_review_harness_answers_recall_reports_with_schema_version_4(
+def test_cli_review_harness_answers_recall_reports_with_schema_version_5(
     recall_reviewed, capsys,
 ):
     """The recall workflow at the product surface: stub-transport crawl ->
     real VerdictStore.record_recall_person -> real review-harness --json
-    through the CLI.  schema_version 4, the recall case present with the
+    through the CLI.  schema_version 5, the recall case present with the
     right status and counts, and both report forms stay name-free and
     comment-free where the contract demands it."""
     json_out = _run_harness(capsys, recall_reviewed.index_path, json_mode=True)
     payload = json.loads(json_out)
-    assert payload["schema_version"] == 4
+    assert payload["schema_version"] == 5
     assert payload["counts"] == {
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 0,
         "correct": 0, "regressions": 0, "unknown": 0,
         "missing": 1, "still_missing": 1, "now_found": 0,
+        "recall_out_of_scope": 0,
     }
     case = _json_case(payload, recall_reviewed.recall["fact_id"])
     assert case["kind"] == "recall"
@@ -779,12 +806,28 @@ def test_cli_review_harness_answers_recall_reports_with_schema_version_4(
     assert human.splitlines()[0] == (
         "review harness: 0 incorrect verdict(s): 0 still-wrong, 0 fixed, 0 unreplayable; "
         "0 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s); "
-        "1 recall report(s): 1 still-missing, 0 now-found "
+        "1 recall report(s): 1 still-missing, 0 now-found, 0 out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     line = _case_line(human, recall_reviewed.recall["fact_id"])
     assert "[recall]" in line and "-> still_missing" in line
     assert f"comment: {_RECALL_COMMENT}" in line
+
+
+def test_counts_carry_the_out_of_scope_recall_class(recall_reviewed_gated, capsys):
+    """REPORT_SCHEMA_VERSION 5 (M093/S03, SPEC 13.3) at the product surface,
+    now wired (review required change 2): a DEFAULT-ON gated run records its
+    own posture artefact beside the index, the harness infers the ring, and
+    the out-of-ring sibling recall answers ``out_of_scope`` -- the gate was
+    never asked to search him, so the report must not read as
+    ``still_missing`` floor degradation."""
+    payload = json.loads(_run_harness(capsys, recall_reviewed_gated.index_path, json_mode=True))
+
+    assert payload["schema_version"] == 5
+    assert "recall_out_of_scope" in payload["counts"]
+    assert payload["counts"]["recall_out_of_scope"] == 1
+    assert payload["counts"]["missing"] == 1
+    assert payload["counts"]["still_missing"] == 0
 
 
 def test_cli_review_harness_moves_the_recall_to_now_found_after_the_engine_change(
@@ -802,7 +845,7 @@ def test_cli_review_harness_moves_the_recall_to_now_found_after_the_engine_chang
     _install_sibling_rule(monkeypatch)
 
     demo = json.loads(_run_harness(capsys, recall_reviewed.index_path, json_mode=True))
-    assert demo["schema_version"] == 4
+    assert demo["schema_version"] == 5
     assert demo["counts"]["missing"] == 1
     assert demo["counts"]["still_missing"] == 0
     assert demo["counts"]["now_found"] == 1
@@ -813,3 +856,20 @@ def test_cli_review_harness_moves_the_recall_to_now_found_after_the_engine_chang
     human = _run_harness(capsys, recall_reviewed.index_path)
     assert "1 recall report(s): 0 still-missing, 1 now-found" in human.splitlines()[0]
     assert "-> now_found" in _case_line(human, recall_reviewed.recall["fact_id"])
+
+
+def test_cli_review_harness_inference_reads_the_runs_own_posture(
+    recall_reviewed, recall_reviewed_gated, capsys,
+):
+    """The scope inference is run-bound, not global: the byte-identical
+    export built by a gate-off crawl leg keeps the pre-gate answers
+    (``still_missing``), while the gated leg's export of the SAME stubbed
+    corpus answers ``out_of_scope`` -- driven by each run's own
+    ``<base>_scope_summary.json`` posture, not by any caller state."""
+    ungated = json.loads(_run_harness(capsys, recall_reviewed.index_path, json_mode=True))
+    assert ungated["counts"]["recall_out_of_scope"] == 0
+    assert ungated["counts"]["still_missing"] == 1
+
+    gated = json.loads(_run_harness(capsys, recall_reviewed_gated.index_path, json_mode=True))
+    assert gated["counts"]["recall_out_of_scope"] == 1
+    assert gated["counts"]["still_missing"] == 0

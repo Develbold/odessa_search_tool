@@ -40,9 +40,13 @@ from the review export's stored documents only:
   fact the export already carries is honestly unreplayable
   (already-present): a misfiled report must never read as progress.
 
-Counts semantics (REPORT_SCHEMA_VERSION 4; warning verdicts joined in
+Counts semantics (REPORT_SCHEMA_VERSION 5; warning verdicts joined in
 M004/S03, recall reports in M004/S04, the identity-note state questions in
-M006/S01 and M070/S01): ``still_wrong`` counts incorrect
+M006/S01 and M070/S01, the out-of-scope recall answer in M093/S03): the
+``missing`` total gains ``recall_out_of_scope`` as a subset -- a recall
+report naming a person the gated crawl was never allowed to search is
+answered ``out_of_scope`` ("the engine was never asked") and never counted
+``still_missing``.  ``still_wrong`` counts incorrect
 verdicts whose judgment or value persists (still_derived, still_
 rejected, not-derived -- the reviewer's complaint is not resolved, by
 whichever cause); ``fixed`` counts incorrect verdicts the engine moved
@@ -153,12 +157,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import extraction
+from . import kinship
 from . import review_replay
 from . import review_verdicts
 from .extraction import split_full_name
-from .normalization import canonical_place, load_variant_table, person_identity_key
+from .normalization import (
+    PersonKey,
+    canonical_place,
+    load_variant_table,
+    person_identity_key,
+)
 
-REPORT_SCHEMA_VERSION = 4
+REPORT_SCHEMA_VERSION = 5
 
 # The case statuses.  Fact verdicts keep the schema_version 1 vocabulary
 # verbatim ("still derived", never "still linked"); warning verdicts
@@ -166,7 +176,11 @@ REPORT_SCHEMA_VERSION = 4
 # SCHEMA_VERSION 2); recall reports joined in M004/S04 (REPORT_SCHEMA_
 # VERSION 3: the recall statuses and the recall counts keys changed
 # machine-readable meaning); REPORT_SCHEMA_VERSION 4 closes finding 19a:
-# "Identity kept distinct" notes gained a replay question.
+# "Identity kept distinct" notes gained a replay question; REPORT_SCHEMA_
+# VERSION 5 (M093/S03) adds the out-of-scope recall answer class and the
+# ``recall_out_of_scope`` counts key: a recall report naming a person
+# outside the gated run's scope says "the engine was never asked" instead
+# of ``still_missing``.
 STATUS_STILL_DERIVED = "still_derived"
 STATUS_FIXED = "fixed"
 STATUS_UNREPLAYABLE = "unreplayable"
@@ -177,6 +191,10 @@ STATUS_REJECTION_LIFTED = "rejection_lifted"
 STATUS_NOT_DERIVED = "not-derived"
 STATUS_STILL_MISSING = "still_missing"
 STATUS_NOW_FOUND = "now_found"
+# M093/S03 (REPORT_SCHEMA_VERSION 5): the gated crawl never searched the
+# reported identity, so "the engine did not derive them" is not evidence
+# about the engine -- the answer is a third class, never still_missing.
+STATUS_OUT_OF_SCOPE = "out_of_scope"
 
 # Why a case could not be replayed honestly.  A case is only ever called
 # unreplayable when the stored evidence cannot answer the question --
@@ -196,6 +214,7 @@ REASON_UNRECOGNIZED_NOTE = "unrecognized warning note format"
 REASON_UNKNOWN_PERSON = "recall names a person this export does not list"
 REASON_ALREADY_PRESENT = "already in this export"
 REASON_MALFORMED_RECALL = "malformed recall record"
+REASON_OUT_OF_SCOPE = "out of scope (not searched)"
 
 # The place-spellings merge note's two spellings, captured so the replay
 # question can ask whether the curated place groups still fold them (M070/S01).
@@ -573,7 +592,7 @@ def replay_derivations(export: ReviewExport) -> DerivedIndex:
                 continue  # kind=absent or unreadable: nothing honest to replay
             cache[(norm_key, url)] = extraction.extract_relatives(text, given, surname, url)
 
-    for (norm_key, url), result in sorted(cache.items()):
+    for (norm_key, _url), result in sorted(cache.items()):
         variant_table = export.variant_table
         for pf in result.person_facts:
             if pf.explicit_parts is not None:
@@ -781,7 +800,8 @@ def _export_edge_present(export: ReviewExport, wanted_pair: frozenset,
     return False
 
 
-def _classify_recall_person(export: ReviewExport, replay, rec: dict) -> HarnessCase:
+def _classify_recall_person(export: ReviewExport, replay, rec: dict,
+                            scope: frozenset[PersonKey] | None = None) -> HarnessCase:
     """One missing-person recall: the reported (given, surname) resolves
     through the export's variant table to an identity key (INV-02: exact
     normalization only), and the question is whether the replayed graph
@@ -800,7 +820,15 @@ def _classify_recall_person(export: ReviewExport, replay, rec: dict) -> HarnessC
     build_relationship, unordered sibling/spouse); found when the replayed
     graph carries that edge -- ordered (missing, anchor) or (anchor,
     missing) for parent/child, the relation type on the unordered pair for
-    sibling/spouse."""
+    sibling/spouse.
+
+    ``scope`` (M093/S03) is the optional set of in-scope identity keys the
+    run's blood-eligibility gate allows to be searched, supplied by the
+    caller; its absence is the ungated/legacy case, which runs exactly the
+    pre-gate code path.  When it is supplied and the reported identity is
+    outside it, both shapes answer ``out_of_scope``: the crawl could never
+    have searched that name, so the missing derivation is not evidence
+    about the engine.  The test is exact-key membership only (INV-02)."""
     fact_id = rec["fact_id"]
     comment = rec.get("comment") or ""
     given = rec.get("given")
@@ -822,6 +850,10 @@ def _classify_recall_person(export: ReviewExport, replay, rec: dict) -> HarnessC
     if not key.is_matchable:
         # D-08: a report with only one name part can never match.
         return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_PARTIAL_NAME, comment)
+    if scope is not None and key not in scope:
+        # The gated crawl was never allowed to search this identity: "not
+        # derived" is not a floor degradation, it is an unasked question.
+        return _recall_case(fact_id, STATUS_OUT_OF_SCOPE, REASON_OUT_OF_SCOPE, comment)
 
     if relation is None:
         export_keys = frozenset(export.person_keys.values())
@@ -865,7 +897,8 @@ def _classify_recall_person(export: ReviewExport, replay, rec: dict) -> HarnessC
 
 
 def _classify_recall_fact(export: ReviewExport, replay, rec: dict,
-                          persons_by_key: dict) -> HarnessCase:
+                          persons_by_key: dict,
+                          scope: frozenset[PersonKey] | None = None) -> HarnessCase:
     """One missing-vital-fact recall: the reported (field, value) against
     the export person it names, then against the replayed graph.
 
@@ -876,7 +909,12 @@ def _classify_recall_fact(export: ReviewExport, replay, rec: dict,
     (field, value): a misfiled report must never read as progress.  Found
     when ANY replayed person with that key carries the reported value (a
     same-named split identity shares the key, and any of its nodes
-    answering is an honest derivation)."""
+    answering is an honest derivation).
+
+    ``scope`` defers to the person question for the person the report
+    names (M093/S03): a fact about a person the gated crawl was never
+    allowed to search answers ``out_of_scope`` rather than reading as a
+    floor degradation.  Scope None keeps the pre-gate path byte-identical."""
     fact_id = rec["fact_id"]
     comment = rec.get("comment") or ""
     person_id = rec.get("person_id")
@@ -901,6 +939,10 @@ def _classify_recall_fact(export: ReviewExport, replay, rec: dict,
         return _recall_case(
             fact_id, STATUS_UNREPLAYABLE, REASON_PARTIAL_NAME, comment, field_name, value,
         )
+    if scope is not None and key not in scope:
+        return _recall_case(
+            fact_id, STATUS_OUT_OF_SCOPE, REASON_OUT_OF_SCOPE, comment, field_name, value,
+        )
     cmp_value = _canonical_fact_value(field_name, value)
     if any(
         fact.get("field") == field_name and fact.get("value") == cmp_value
@@ -921,7 +963,8 @@ def _classify_recall_fact(export: ReviewExport, replay, rec: dict,
 
 
 def _classify_recall(export: ReviewExport, replay, rec: dict,
-                     persons_by_key: dict) -> HarnessCase:
+                     persons_by_key: dict,
+                     scope: frozenset[PersonKey] | None = None) -> HarnessCase:
     """Classify one live recall report (verdict ``missing``) against the
     whole-graph replay.  The kind comes from the record's store-validated
     ``recall_kind``; a record whose payload the real store API cannot
@@ -929,9 +972,9 @@ def _classify_recall(export: ReviewExport, replay, rec: dict,
     guessed."""
     recall_kind = rec.get("recall_kind")
     if recall_kind == "person":
-        return _classify_recall_person(export, replay, rec)
+        return _classify_recall_person(export, replay, rec, scope)
     if recall_kind == "fact":
-        return _classify_recall_fact(export, replay, rec, persons_by_key)
+        return _classify_recall_fact(export, replay, rec, persons_by_key, scope)
     return _recall_case(
         rec["fact_id"], STATUS_UNREPLAYABLE, REASON_MALFORMED_RECALL, rec.get("comment") or "",
     )
@@ -1396,7 +1439,7 @@ def _classify_fact(export: ReviewExport, derived: DerivedIndex, fact: FactEntry,
 
 
 def classify(export: ReviewExport, derived, verdicts: dict[str, dict],
-             replay=None) -> list[HarnessCase]:
+             replay=None, *, scope: frozenset[PersonKey] | None = None) -> list[HarnessCase]:
     """Classify every resolved record against the replays.
 
     Iterates ``review_verdicts.VerdictStore.for_index(...).resolved()``
@@ -1448,7 +1491,7 @@ def classify(export: ReviewExport, derived, verdicts: dict[str, dict],
                     "whole-graph replay built -- run_harness builds one whenever "
                     "recall reports exist (direct callers must pass replay)"
                 )
-            cases.append(_classify_recall(export, replay, rec, persons_by_key))
+            cases.append(_classify_recall(export, replay, rec, persons_by_key, scope))
             continue
         fact = export.facts_by_id.get(fact_id)
         if fact is None:
@@ -1504,7 +1547,14 @@ def _count_cases(cases: list[HarnessCase]) -> dict[str, int]:
     MEM131 pattern extended): ``missing`` totals every live recall
     report, ``still_missing``/``now_found`` are its outcome subsets,
     and an unreplayable recall case folds into the existing shared
-    ``unreplayable`` bucket beside polarity verdicts' own."""
+    ``unreplayable`` bucket beside polarity verdicts' own.
+
+    REPORT_SCHEMA_VERSION 5 adds ``recall_out_of_scope`` (M093/S03): the
+    out-of-scope subset of ``missing``, counted on the same
+    total-with-subsets shape.  ``missing`` still counts every live recall
+    report exactly once and ``still_missing`` is never incremented for an
+    out-of-scope answer -- an unasked question is not a floor
+    degradation."""
     counts = {
         "incorrect": 0,
         "still_wrong": 0,
@@ -1516,13 +1566,16 @@ def _count_cases(cases: list[HarnessCase]) -> dict[str, int]:
         "missing": 0,
         "still_missing": 0,
         "now_found": 0,
+        "recall_out_of_scope": 0,
     }
     for case in cases:
         if case.status == STATUS_UNKNOWN_FACT:
             counts["unknown"] += 1
         elif case.verdict == "missing":
             counts["missing"] += 1
-            if case.status == STATUS_STILL_MISSING:
+            if case.status == STATUS_OUT_OF_SCOPE:
+                counts["recall_out_of_scope"] += 1
+            elif case.status == STATUS_STILL_MISSING:
                 counts["still_missing"] += 1
             elif case.status == STATUS_NOW_FOUND:
                 counts["now_found"] += 1
@@ -1555,7 +1608,83 @@ def _count_cases(cases: list[HarnessCase]) -> dict[str, int]:
 # ----------------------------------------------------------------------
 
 
-def run_harness(index_path: Path | str) -> HarnessReport:
+def _run_scope_summary_path(index_path: Path) -> Path:
+    """The sibling ``<base>_scope_summary.json`` of a ``<base>_review.json``
+    index: the run wrote both terminal artefacts into the same directory
+    under the same base name, so the file replace is exact, never a glob."""
+    stem = index_path.stem
+    base = stem[:-len("_review")] if stem.endswith("_review") else stem
+    return index_path.parent / f"{base}_scope_summary.json"
+
+
+def _inferred_scope(index_path: Path, export, replay) -> frozenset | None:
+    """The run's blood-eligibility ring as identity keys, read from the run's
+    own scope artefact (M093/S03 -- the wiring the review required change 2
+    asks for): for a ``gated``/``gated-override`` posture the replay's ring
+    (``kinship.blood_scope_ids`` over the replay graph, rooted at the
+    export's depth-0 subject, the single explicit subject a gated run is
+    allowed to name) mapped through ``replay.person_keys``; for a ``full``
+    posture or a run with no scope artefact, ``None`` -- the ungated case
+    whose answers stay byte-identical to the pre-gate harness.
+
+    Records nothing, fetches nothing; the artefact read is counts-only (the
+    nine-key posture record carries no names, INV-05).  A gated posture
+    whose ring cannot be computed raises ValueError -- a gated run reported
+    as ungated would misread its own floor degradation as ``still_missing``,
+    exactly the misattribution STATUS_OUT_OF_SCOPE exists to prevent, so a
+    missing root is never silently forgiven.
+    """
+    scope_path = _run_scope_summary_path(index_path)
+    if not scope_path.is_file():
+        return None
+    try:
+        posture = json.loads(scope_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"scope artefact {scope_path} is unreadable: {exc}") from exc
+    if not isinstance(posture, dict) or posture.get("gate_scope") not in (
+        "gated", "gated-override",
+    ):
+        return None
+    # The gated root: the export's depth-0 subject identity key.  A gated
+    # run has exactly one explicit subject (pre-flight refusal), so the
+    # sort keeps this deterministic for a legacy multi-subject export.
+    key_given = key_surname = None
+    for key, (_given, _surname, depth) in sorted(
+        review_replay._export_subjects(export).items(),
+        key=lambda item: (item[0], item[1][2]),
+    ):
+        if depth == 0:
+            key_given, key_surname = key
+            break
+    if key_given is None:
+        raise ValueError(
+            f"gated posture record {scope_path} has no depth-0 subject in "
+            f"{index_path}: the replay root is underivable"
+        )
+    root_id = next(
+        (
+            person_id for person_id in sorted(replay.person_keys)
+            if replay.person_keys[person_id].given == key_given
+            and replay.person_keys[person_id].surname == key_surname
+        ),
+        None,
+    )
+    if root_id is None:
+        raise ValueError(
+            f"gated posture record {scope_path} names a subject the replay "
+            f"graph does not hold: the scope ring is underivable"
+        )
+    ring_ids = kinship.blood_scope_ids(replay.graph, root_id)
+    return frozenset(
+        replay.person_keys[person_id]
+        for person_id in ring_ids
+        if person_id in replay.person_keys
+    )
+
+
+def run_harness(index_path: Path | str, *,
+                scope: frozenset[PersonKey] | None = None) -> HarnessReport:
     """Load the export, replay the current engine (extraction derivations
     for fact verdicts, the whole-graph rebuild for warning verdicts and
     recall reports), and classify every resolved record.  Reads only;
@@ -1568,7 +1697,19 @@ def run_harness(index_path: Path | str) -> HarnessReport:
     export's fact ids can never equal, so recall records need the replay
     and only the replay).  A warning or recall case reached with no
     replay is unreachable by construction -- classify() refuses the
-    impossible loudly if a direct caller ever violates the contract."""
+    impossible loudly if a direct caller ever violates the contract.
+
+    ``scope`` is the optional in-scope identity-key set the run's blood-
+    eligibility gate allows (M093/S03), computed by the caller with
+    ``kinship.blood_scope_ids`` over this replay graph rooted at the
+    export's recorded subject and mapped through ``replay.person_keys``;
+    ``None`` means the caller did not supply one -- and for an explicit
+    value that remains exactly the caller's statement.  When ``scope`` is
+    ``None``, the run's own sibling ``<base>_scope_summary.json`` decides
+    (review required change 2: the product surface must wire this): a
+    ``gated``/``gated-override`` posture infers the ring over the replay
+    graph (see :func:`_inferred_scope`); a ``full`` posture or no artefact
+    leaves every answer byte-identical to the pre-gate harness."""
     export = load_review_export(index_path)
     store = review_verdicts.VerdictStore.for_index(export.index_path)
     records = dict(store.resolved())
@@ -1606,7 +1747,9 @@ def run_harness(index_path: Path | str) -> HarnessReport:
                 needs_derived = True
         derived = replay_derivations(export) if needs_derived else None
         replay = review_replay.replay_graph(export) if needs_replay else None
-        cases = classify(export, derived, classifiable, replay)
+        if scope is None and replay is not None:
+            scope = _inferred_scope(Path(index_path), export, replay)
+        cases = classify(export, derived, classifiable, replay, scope=scope)
     return HarnessReport(counts=_count_cases(cases), cases=cases)
 
 
@@ -1651,7 +1794,7 @@ def format_report(report: HarnessReport) -> str:
         f"{counts['correct']} correct verdict(s): {counts['regressions']} no-longer-derived; "
         f"{counts['unknown']} unknown fact id(s); "
         f"{counts['missing']} recall report(s): {counts['still_missing']} still-missing, "
-        f"{counts['now_found']} now-found "
+        f"{counts['now_found']} now-found, {counts['recall_out_of_scope']} out-of-scope "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     lines = [summary]
@@ -1660,16 +1803,19 @@ def format_report(report: HarnessReport) -> str:
 
 
 def format_json(report: HarnessReport) -> str:
-    """A schema_version 4 machine-readable report -- WITHOUT comments
+    """A schema_version 5 machine-readable report -- WITHOUT comments
     (the human report is where a reviewer's free text belongs; the JSON
     is for scripted before/after measurement and must stay name-free and
-    comment-free).  Version 4 closes finding 19a: "Identity kept
-    distinct" notes gain a replay question (still_rejected / rejection_
-    lifted) instead of always classifying unreplayable.  The case shape
-    is unchanged (kind="warning", field/value None, status and reason
-    carry the answer).  Recall cases keep kind="recall" with the fact
-    kind's field/value (a claimed vital value, never a name -- recall
-    ids are content digests) and verdict="missing"."""
+    comment-free).  Version 4 closed finding 19a ("Identity kept
+    distinct" notes gain a replay question); version 5 (M093/S03) adds
+    the out-of-scope recall answer (status ``out_of_scope``) and the
+    ``recall_out_of_scope`` counts key, so a gated run's "the engine was
+    never asked" answer cannot be read as ``still_missing`` in a
+    pinned-version report.  The case shape is unchanged (kind="warning",
+    field/value None, status and reason carry the answer).  Recall cases
+    keep kind="recall" with the fact kind's field/value (a claimed vital
+    value, never a name -- recall ids are content digests) and
+    verdict="missing"."""
     payload = {
         "schema_version": REPORT_SCHEMA_VERSION,
         "counts": dict(report.counts),

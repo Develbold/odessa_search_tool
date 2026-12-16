@@ -16,7 +16,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -24,7 +26,7 @@ import pytest
 from odessa_tool import crawl
 from odessa_tool.cache_store import cache_key, write_entry
 from odessa_tool.config import CrawlConfig
-from odessa_tool.http_client import CacheMissError, _CachedResponse
+from odessa_tool.http_client import CacheMissError
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "reexport_cache_only.py"
 _spec = importlib.util.spec_from_file_location("reexport_cache_only", _SCRIPT)
@@ -183,6 +185,25 @@ def test_derive_child_search_subjects_rollback_absent_by_default(
     monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
     assert _reexport.main(_runner_args(tmp_path)) == 0
     assert "--no-derive-child-search-subjects" not in captured["argv"]
+
+
+def test_blood_eligibility_gate_rollback_reaches_the_cli(monkeypatch, tmp_path):
+    """--no-blood-eligibility-gate (M093) is the crawl's default-on gate
+    rollback: a replay of the pre-gate traversal shape (and the certificate's
+    gate-off posture) needs it forwarded unchanged."""
+    captured: dict[str, list[str]] = {}
+    monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
+    rc = _reexport.main(_runner_args(tmp_path, "--no-blood-eligibility-gate"))
+    assert rc == 0
+    assert "--no-blood-eligibility-gate" in captured["argv"]
+
+
+def test_blood_eligibility_gate_rollback_absent_by_default(monkeypatch, tmp_path):
+    """The default replay runs the gate ON, exactly like a plain crawl."""
+    captured: dict[str, list[str]] = {}
+    monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
+    assert _reexport.main(_runner_args(tmp_path)) == 0
+    assert "--no-blood-eligibility-gate" not in captured["argv"]
 
 
 def test_gedcom_export_all_is_forwarded_to_the_cli(monkeypatch, tmp_path):
@@ -363,6 +384,7 @@ def _build_report(**overrides):
     kwargs = dict(
         rc=0, session=_FakeSession(hits=12), live=0,
         log_name="search_log_20260101_000000.txt", on_miss="abort", aborted=False,
+        scope=None, gate_off=False,
     )
     kwargs.update(overrides)
     return _reexport._build_report(**kwargs)
@@ -401,6 +423,69 @@ def test_build_report_without_a_session_is_not_degraded():
     assert report["degraded"] is False
 
 
+def test_build_report_copies_the_scope_record():
+    """The certificate attests the run's own traversal shape: the five fields
+    are copied from the scope artefact, never re-derived (design contract
+    8.1/8.3)."""
+    scope = {
+        "gate_scope": "gated",
+        "blood": 322,
+        "affinal": 69,
+        "in_law_parents": 76,
+        "total": 467,
+        "excluded_candidates": 12,
+        "byproduct_notes": 3,
+        "fallback_searches": 0,
+        "fallback_cap": 50,
+    }
+    report = _build_report(scope=scope)
+    assert report["gate_scope"] == "gated"
+    assert report["scope_blood"] == 322
+    assert report["scope_affinal"] == 69
+    assert report["scope_in_law_parents"] == 76
+    assert report["scope_total"] == 467
+    # The other artefact keys stay out of the certificate's field set.
+    assert set(report) & {"blood", "affinal", "in_law_parents", "total"} == set()
+
+
+def test_build_report_without_a_scope_record_is_not_measured():
+    """An aborted replay never wrote the terminal scope artefact: the four
+    counts are None (never 0) and gate_scope states the flag-derived posture."""
+    report = _build_report()
+    assert report["gate_scope"] == "gated"
+    for field in ("scope_blood", "scope_affinal", "scope_in_law_parents",
+                  "scope_total"):
+        assert report[field] is None
+
+    gate_off = _build_report(gate_off=True)
+    assert gate_off["gate_scope"] == "full"
+    assert gate_off["scope_total"] is None
+
+
+def test_newest_scope_record_selects_the_newest_artefact(tmp_path):
+    """The reader mirrors _newest_search_log: the newest scope artefact in
+    --output-dir is this run's, and no artefact means None."""
+    assert _reexport._newest_scope_record(tmp_path) is None
+    older = tmp_path / "Older_scope_summary.json"
+    older.write_text(json.dumps({"gate_scope": "full", "total": 1}),
+                     encoding="utf-8")
+    newer = tmp_path / "Newer_scope_summary.json"
+    newer.write_text(json.dumps({"gate_scope": "gated", "total": 467}),
+                     encoding="utf-8")
+    import os
+    os.utime(older, (1_000_000, 1_000_000))
+    os.utime(newer, (2_000_000, 2_000_000))
+    assert _reexport._newest_scope_record(tmp_path)["gate_scope"] == "gated"
+
+
+def test_newest_scope_record_treats_a_corrupt_artefact_as_unmeasured(tmp_path):
+    """A truncated diagnostic artefact must not cost the whole report: the
+    reader mirrors the crawl's non-fatal scope-write contract."""
+    (tmp_path / "Wilhelm_Gruneberg_scope_summary.json").write_text(
+        '{"gate_scope": "gated", "blood":', encoding="utf-8")
+    assert _reexport._newest_scope_record(tmp_path) is None
+
+
 def test_report_json_written_by_main_carries_the_degraded_fields(monkeypatch, tmp_path):
     """The extracted payload reaches the file main() writes (the wiring, not
     just the helper)."""
@@ -412,6 +497,120 @@ def test_report_json_written_by_main_carries_the_degraded_fields(monkeypatch, tm
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["degraded"] is False
     assert report["misses_served"] == 0
+
+
+def test_report_json_written_by_main_copies_the_scope_record(monkeypatch, tmp_path):
+    """A completed replay's report carries the run's own five scope fields,
+    read from the scope artefact it wrote into --output-dir (contract 8.3)."""
+    scope = {
+        "gate_scope": "gated",
+        "blood": 322,
+        "affinal": 69,
+        "in_law_parents": 76,
+        "total": 467,
+        "excluded_candidates": 0,
+        "byproduct_notes": 0,
+        "fallback_searches": 0,
+        "fallback_cap": 10,
+    }
+
+    def fake_cli_main(argv):
+        out = Path(argv[argv.index("--output-dir") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "search_log_20260101_000000.txt").write_text(
+            "00:00:00  DEBUG     POST (cached) https://example.invalid/hsearch\n",
+            encoding="utf-8",
+        )
+        (out / "Wilhelm_Gruneberg_scope_summary.json").write_text(
+            json.dumps(scope), encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(_reexport.cli, "main", fake_cli_main)
+    report_path = tmp_path / "provenance.json"
+    rc = _reexport.main(_runner_args(tmp_path, "--report-json", str(report_path)))
+    assert rc == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["gate_scope"] == "gated"
+    assert report["scope_blood"] == 322
+    assert report["scope_affinal"] == 69
+    assert report["scope_in_law_parents"] == 76
+    assert report["scope_total"] == 467
+
+
+def test_report_does_not_borrow_a_stale_scope_record(monkeypatch, tmp_path):
+    """A COMPLETED run whose own non-fatal scope write failed must not adopt
+    the previous run's scope record from a reused ``--output-dir`` (review
+    required change 3): ``_newest_scope_record`` accepts only a record whose
+    mtime is newer than the pre-run snapshot, so the report falls back to
+    the flag posture with counts ``None`` -- never another run's counts."""
+    out = tmp_path / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    stale = {
+        "gate_scope": "gated", "blood": 322, "affinal": 69,
+        "in_law_parents": 76, "total": 467, "excluded_candidates": 0,
+        "byproduct_notes": 0, "fallback_searches": 0, "fallback_cap": 10,
+    }
+    (out / "Wilhelm_Gruneberg_scope_summary.json").write_text(
+        json.dumps(stale), encoding="utf-8")
+    # Age the stale record below the snapshot's time resolution.
+    old = time.time() - 10.0
+    os.utime(out / "Wilhelm_Gruneberg_scope_summary.json", (old, old))
+
+    def fake_cli_main(argv):
+        out2 = Path(argv[argv.index("--output-dir") + 1])
+        (out2 / "search_log_20260101_000001.txt").write_text(
+            "00:00:00  DEBUG     POST (cached) https://example.invalid/hsearch\n",
+            encoding="utf-8",
+        )
+        # The crawl completes (rc 0) but its own scope write FAILS silently
+        # (the crawl catches and warns): nothing new is written here.
+        return 0
+
+    monkeypatch.setattr(_reexport.cli, "main", fake_cli_main)
+    report_path = tmp_path / "provenance.json"
+    rc = _reexport.main(_runner_args(tmp_path, "--report-json", str(report_path)))
+    assert rc == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["gate_scope"] == "gated", (
+        "flag-derived posture, not the stale record's copied counts"
+    )
+    assert report["scope_blood"] is None and report["scope_total"] is None, (
+        "counts this run did not measure stay None -- never another run's"
+    )
+
+
+def test_aborted_report_does_not_borrow_an_older_scope_record(monkeypatch, tmp_path):
+    """An aborted replay never reached its own scope artefact, so the four
+    counts stay None even when an older summary sits in --output-dir; the
+    posture falls back to the flag (contract 8.1)."""
+    out = tmp_path / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "Older_scope_summary.json").write_text(
+        json.dumps({"gate_scope": "full", "blood": 1, "affinal": 0,
+                    "in_law_parents": 0, "total": 1}),
+        encoding="utf-8",
+    )
+
+    def fake_cli_main(argv):
+        target = Path(argv[argv.index("--output-dir") + 1])
+        (target / "search_log_20260101_000000.txt").write_text(
+            "00:00:00  DEBUG     POST (cached) https://example.invalid/hsearch\n",
+            encoding="utf-8",
+        )
+        raise CacheMissError("POST https://example.invalid/hsearch")
+
+    monkeypatch.setattr(_reexport.cli, "main", fake_cli_main)
+    report_path = tmp_path / "provenance.json"
+    rc = _reexport.main(_runner_args(
+        tmp_path, "--report-json", str(report_path),
+        "--no-blood-eligibility-gate"))
+    assert rc == 1
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["aborted"] is True
+    assert report["gate_scope"] == "full"
+    for field in ("scope_blood", "scope_affinal", "scope_in_law_parents",
+                  "scope_total"):
+        assert report[field] is None
     assert report["on_miss"] == "abort"
 
 
