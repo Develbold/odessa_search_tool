@@ -13430,3 +13430,74 @@ milestone fixed.
 Both INV-05 gates were re-run over the new tracked text: watchlist tree scan 0
 hits and the exact full-names tree gate 0 hits (see the T04 summary for the
 commands and counts).
+
+### 116.2 The verdict-ground-truth gate settled: two warm rounds, a clean replay, and a raise-only golden re-pin (2026-12-16)
+
+The M094 engine change (the S01 corroboration predicate and the S02 fold) minted
+search subjects the operator cache had never warmed, so the zero-request replay
+the gate drives aborted honestly on a cache miss instead of reding on
+correctness. Settling it was the recorded S04 handoff -- cache top-up, then the
+golden re-pin. Counts only (INV-05): the miss payloads and every produced
+export live in gitignored operator state.
+
+**Warm rounds.** The gate's replay shape (`scripts/reexport_cache_only.py` with
+`--no-alternate-surname-search --no-derive-child-search-subjects
+--no-blood-eligibility-gate --max-tree-search-depth 1 --max-generations 5
+--max-requests 5000`) was run degraded (`--on-miss empty404 --record-misses`)
+to record every miss in one pass, each round healed politely by
+`scripts/warm_cache_misses.py --delay 1.0`:
+
+| round | recorded | healed | already cached | http error | network failed |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 96 | 96 | 0 | 0 | 0 |
+| 2 | 50 | 49 | 1 | 0 | 0 |
+
+Two rounds were needed because healing the first round made new data reachable:
+the round-1 degraded export stored 829 review documents, the round-2 export 836,
+and a `GET` link page reachable only through the newly present documents was a
+fresh miss. That is the honest shape of a chain warm, not a key divergence -- the
+warmer derives each key through the same `PoliteSession` the replay uses.
+
+**Clean replay.** After round 2 the replay completes with
+`cache_hits=11878 cache_misses=0 live_requests=0 degraded=false aborted=false`
+(exit 0, ~333 s). That is the clean posture the gate requires; a degraded replay
+would not be evidence.
+
+**Gate counts** (the gate's own name-free stdout over that replay):
+
+```
+verdict-ground-truth gate: correct_total=7721 correct_found=7721 correct_lost=0
+verdict-ground-truth gate: recalls_found=15 recalls_open_work=0 recalls_failed=0
+verdict-ground-truth gate: incorrect_reported=20
+verdict-ground-truth gate: warnings correct=116 incorrect=27
+verdict-ground-truth gate: unknown_facts=58
+```
+
+`correct_not_evaluable=0`, so `correct_total = 7721 = found + lost +
+not-evaluable`. The floor holds at zero loss and the recall accounting closes
+(15 + 0 = 15).
+
+**Raise-only golden re-pin.** `tests/golden/ground_truth_baseline.json` moves
+from the 2026-11-23 total of 751 to the measured 7721, with the counts above.
+History, each step reviewed as growth rather than a reset: 141 (2026-11-04) ->
+751 (2026-11-23, D214) -> 6996 measured 2026-12-11 (M091/S02) without a re-pin
+-> 7721 measured and re-pinned here. Nothing was lowered: `correct_lost` stays
+0, `recalls_open_work` and `recalls_failed` stay 0, and the derived total is
+restated as found + lost + not-evaluable. The gate test's own compile-time
+duplicate of the floor (`test_golden_baseline_is_well_formed_and_name_free`) was
+raised to the same 7721, so a hand-edit that walked the baseline back down fails
+even where the reviewed corpus is unreachable.
+
+**One INV-05 fixture-shape finding, fixed at the source.** The new
+`tests/test_s04_anomaly_scan.py` briefly failed the always-on fixture-shape
+audit: a GEDCOM builder's keyword-only signature wrote `husband: str | None =
+None` on its own line, and the audit's sheet-label row regex (`^husband:`)
+read the type annotation's `None` as a row-valued name (`none`). The fix moves
+the label off the line start (the signature opens on the `def` line); the
+non-name lexicon was **not** extended, because the row shape -- not a word --
+was the false positive. `--audit` is pool-clean again (0 findings).
+
+**Final state.** `pytest -q`: **5934 passed, 3 skipped, 2 xfailed, 0 failed**
+(the verdict gate runs green inside the suite, no excluded file). Both INV-05
+gates clean over the tree: watchlist scan 0 hits, exact full-names gate 0 hits
+across 3552 names in 1 surface.

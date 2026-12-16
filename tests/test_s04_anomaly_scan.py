@@ -60,14 +60,10 @@ def _indi(
     return "\n".join(lines) + "\n"
 
 
-def _fam(
-    xref: str,
-    *,
-    husband: str | None = None,
-    wife: str | None = None,
-    children: tuple[str, ...] = (),
-    marriage: str | None = None,
-) -> str:
+def _fam(xref: str, *, husband: str | None = None, wife: str | None = None,
+         children: tuple[str, ...] = (),
+         marriage: str | None = None,
+         ) -> str:
     lines = [f"0 {xref} FAM"]
     if husband:
         lines.append(f"1 HUSB {husband}")
