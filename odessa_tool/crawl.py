@@ -387,6 +387,10 @@ def _complete_register_parent_pairs(
     graph: PersonGraph,
     variant_table: VariantTable,
     logger: logging.Logger,
+    *,
+    residual_same_statement_merge: bool = True,
+    day_level_birth_tolerance: bool = True,
+    same_content_duplicate_merge: bool = True,
 ) -> int:
     """Post-crawl: record the OTHER parent of a register row, when the row
     states one and the graph already corroborates the couple.
@@ -414,6 +418,19 @@ def _complete_register_parent_pairs(
     one), an already-recorded edge, and an edge the ordinary
     sanity/structural gates reject all leave the graph unchanged; a rejected
     edge keeps both people with an INV-03 note, like every other edge.
+
+    M094/S02 T03: the completion can be the missing half of an identity
+    question rather than only a family question. A death-register child
+    identity whose mother cell was withheld as the grandmother states the
+    father cell alone, so the consistency pass's duplicate predicate refuses
+    the birth-only identity beside it (one side is missing a parent cell) --
+    and the completion then records exactly that cell from the family's own
+    recorded mother. The pair is evidence-equal only now, i.e. after the
+    consistency pass has returned, so this function re-asks the same
+    conservative duplicate predicate over exactly the completed children
+    (``PersonGraph.merge_duplicate_identities_for``). Without it the infant
+    exports twice: the birth-only node plus the birth+death node the fold
+    could not consume.
 
     Returns the number of edges recorded."""
     additions: list[Relationship] = []
@@ -478,6 +495,21 @@ def _complete_register_parent_pairs(
             "[register-parent-pair] completed=%s child=%s",
             rel.person_a, rel.person_b,
         )
+    if additions:
+        merged = graph.merge_duplicate_identities_for(
+            variant_table,
+            {rel.person_b for rel in additions},
+            logger,
+            residual_same_statement_merge=residual_same_statement_merge,
+            day_level_birth_tolerance=day_level_birth_tolerance,
+            same_content_duplicate_merge=same_content_duplicate_merge,
+        )
+        if merged:
+            logger.info(
+                "Register parent-pair completion merged %d duplicate "
+                "identity(ies) (see [family-consistency] ledger).",
+                len(merged),
+            )
     return len(additions)
 
 
@@ -7827,9 +7859,16 @@ def run_crawl(
     # one family as a childless couple FAM beside a single-parent FAM. It
     # runs here, after every graph-mutating pass and before the kinship
     # classification and exports: adding the edge during the walk would
-    # change lineage and therefore WHICH people the crawl searches.
+    # change lineage and therefore WHICH people the crawl searches. The
+    # completion itself re-asks the duplicate predicate over the children it
+    # just completed (M094/S02: the death-register child identity states the
+    # father alone until this edge lands, so the birth-only identity beside it
+    # only becomes evidence-equal now), honouring the same field rollbacks.
     completed_parent_pairs = _complete_register_parent_pairs(
         graph, variant_table, logger,
+        residual_same_statement_merge=config.residual_same_statement_merge,
+        day_level_birth_tolerance=config.day_level_birth_tolerance,
+        same_content_duplicate_merge=config.same_content_duplicate_merge,
     )
     if completed_parent_pairs:
         logger.info(

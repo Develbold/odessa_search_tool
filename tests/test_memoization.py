@@ -275,8 +275,12 @@ def test_a_register_document_read_by_n_subjects_is_identity_scanned_once(monkeyp
     # misses==1 (one cold build); hits is 2 (the two later subjects' direct
     # lookups) + 1 (``_relationship_index``'s own cold build reads the
     # already-built index once more) + 1 (M053/S03 T02's ``_fusing_pairs``
-    # probe, which reads the index instead of re-normalizing rows) = 4.
-    assert info.misses == 1 and info.hits == 4, info
+    # probe, which reads the index instead of re-normalizing rows) + 1
+    # (M094/S02 T03's ``_row_name_groups`` reverse map, which reads the index
+    # once per document instead of re-resolving each row's identity) = 5.
+    # The conftest memo fixture clears that reverse map too, so the count is
+    # cold-start determinism, not run order.
+    assert info.misses == 1 and info.hits == 5, info
     rel_info = registers._relationship_index.cache_info()
     # S06: the absent name-row subject also reaches the spouse lookup, so
     # the shared relationship memo now serves BOTH later subjects.

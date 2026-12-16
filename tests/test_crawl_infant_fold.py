@@ -31,7 +31,12 @@ post-crawl consistency pass all run. The tests pin:
 * (c) the contradicting-mother-cell rows mint no b-less phantom child and no
   father-only family -- every family member carries both parents;
 * (d) every ledger line is name-free: person ids, years and reason codes
-  only, never a name, a place or document text (INV-05).
+  only, never a name, a place or document text (INV-05);
+* (e) the REAL register geometry (arc186bb birth columns plus the arc186db
+  death columns, including the trailing ``Birthplace`` cell M094/S01 T01
+  reads) exports each of the four infants exactly once, on the family's
+  recorded parents, with both Johann deaths present -- R166/SC2's acceptance
+  shape.
 
 A third fixture adds the family sheet the corpus also holds, which is what
 puts all four infants on the crawl queue; it pins the S01 guard's
@@ -451,3 +456,134 @@ def test_same_year_infant_fold_partner_is_the_folds_own_arithmetic():
     assert crawl._same_year_infant_fold_partner(
         graph.get_person(hollow.id), "23 Feb 1973", [],
     ) is None
+
+
+# ---------------------------------------------------------------------------
+# (e) real register-geometry acceptance: four sibling infants, one node each
+# ---------------------------------------------------------------------------
+
+def test_real_register_geometry_matches_the_arc186_register_columns():
+    """The fixture IS the real geometry, pinned explicitly: the birth
+    register carries the arc186bb columns and the death register adds the
+    trailing ``Birthplace`` cell (M094/S01 T01), and each document states
+    its own side of the four real (birth, death) date pairs."""
+    assert "Last, First" in _REG_HEADER
+    assert "Father" in _REG_HEADER and "Mother" in _REG_HEADER
+    assert "Film/It" in _REG_HEADER and "Pge" in _REG_HEADER
+    assert _REG_HEADER.rstrip().endswith("Birthplace")
+
+    birth = _birth_register()
+    death = _death_register()
+    for given, birth_dm, birth_year, death_dm, death_year in _INFANTS:
+        name = f"{_FAMILY}, {given}"
+        # Each document repeats the sibling's name, so pick by name AND date.
+        birth_lines = [
+            line for line in birth.splitlines() if line.startswith(name)
+        ]
+        death_lines = [
+            line for line in death.splitlines() if line.startswith(name)
+        ]
+        # The birth document states the family's recorded mother, the death
+        # document the contradicting (grandmother) cell and the origin cell.
+        assert any(
+            f"{_MOTHER_SURNAME}, {_MOTHER}" in line
+            and f"{birth_dm:<7}{birth_year} " in line
+            for line in birth_lines
+        ), (given, birth_dm, birth_year, birth_lines)
+        assert any(
+            f"{_GRANDMOTHER_SURNAME}, {_GRANDMOTHER}" in line
+            and f"{death_dm:<7}{death_year} " in line
+            and line.rstrip().endswith(_PLACE)
+            for line in death_lines
+        ), (given, death_dm, death_year, death_lines)
+
+
+def test_real_register_geometry_exports_each_infant_once(
+    monkeypatch, tmp_path, caplog,
+):
+    """R166/SC2 over the real four-infant geometry: Christina, Katharina and
+    both Johanns each export as ONE identity carrying their own birth AND
+    death, structured under the family's recorded couple, with no b-less
+    phantom and no father-only family (the @F20@ shape). Both Johann deaths
+    survive and the grandmother's mother cell is withheld, not exported."""
+    graph = _run(monkeypatch, tmp_path, caplog, root=_FATHER, with_sheet=True)
+
+    christina = _one(graph, "Christina")
+    katharina = _one(graph, "Katharina")
+    johanns = _named(graph, "Johann")
+    assert len(johanns) == 2, [
+        (person.id, person.birth_year, person.death_year) for person in johanns
+    ]
+    # Exact date arithmetic per infant -- never a name similarity.
+    assert (christina.birth_year, christina.death_year) == (
+        "31 Aug 1866", "20 Oct 1867",
+    )
+    assert (katharina.birth_year, katharina.death_year) == (
+        "25 Feb 1871", "27 Feb 1871",
+    )
+    assert {(person.birth_year, person.death_year) for person in johanns} == {
+        ("23 Jan 1870", "28 Jan 1870"),
+        ("22 Jan 1874", "23 Jan 1874"),
+    }
+    infants = [christina, katharina, *johanns]
+    # The death row's own stated origin travelled with every folded death.
+    for infant in infants:
+        assert infant.death_place == _PLACE, (infant.id, infant.death_place)
+        assert infant.death_origin_place == _PLACE, (
+            infant.id, infant.death_origin_place,
+        )
+
+    father = _one(graph, _FATHER)
+    mother = _one(graph, _MOTHER, _MOTHER_SURNAME)
+    families = [
+        group for group in graph.families()
+        if {infant.id for infant in infants} <= set(group.child_ids)
+    ]
+    assert len(families) == 1, [
+        (group.id, group.child_ids) for group in graph.families()
+    ]
+    family = families[0]
+    assert {family.husb_id, family.wife_id} == {father.id, mother.id}
+    for infant in infants:
+        # The father cell lands on the real family and the mother cell is the
+        # family's recorded mother -- the grandmother edge was withheld.
+        assert set(graph.parents_of(infant.id)) == {father.id, mother.id}, (
+            infant.id, sorted(graph.parents_of(infant.id)),
+        )
+
+    grandmothers = [
+        person for person in graph.people()
+        if person.primary_surname == _GRANDMOTHER_SURNAME
+    ]
+    assert len(grandmothers) == 1, grandmothers
+    grandmother = grandmothers[0]
+    assert grandmother.id not in {parent for infant in infants
+                                  for parent in graph.parents_of(infant.id)}
+    assert any("grandmother" in note for note in grandmother.notes), (
+        grandmother.id, grandmother.notes,
+    )
+
+    # No b-less phantom identity and no family without its wife: the @F20@
+    # shape (a father-only FAM holding a phantom child) is gone.
+    _assert_no_phantom_family(graph)
+    assert all(person.birth_year for person in graph.people()
+               if person.primary_surname == _FAMILY), [
+        (person.id, person.primary_given) for person in graph.people()
+        if person.primary_surname == _FAMILY and not person.birth_year
+    ]
+    assert all(group.wife_id is not None for group in graph.families()), [
+        (group.id, group.husb_id, group.wife_id) for group in graph.families()
+    ]
+
+    # Every action that produced this shape is on the name-free ledger, and
+    # the 1870 Johann's duplicate collapse is recorded with its own years
+    # (the parent-pair completion is what made that pair evidence-equal).
+    ledger = _consistency_lines(caplog) + _attribution_lines(caplog)
+    assert any("action=merge-identity" in line for line in ledger), ledger
+    assert any(
+        "reason=duplicate-identity" in line
+        and "birth=23 Jan 1870" in line
+        and "death=28 Jan 1870" in line
+        for line in ledger
+    ), ledger
+    _assert_name_free(ledger)

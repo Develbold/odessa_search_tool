@@ -2145,7 +2145,9 @@ def _row_names_its_own_parent(row: _Row) -> bool:
     return False
 
 
-def _row_event_identity_suffix(row: _Row, document_text: str) -> str | None:
+def _row_event_identity_suffix(
+    row: _Row, document_text: str, *, lone_row_keeps_pair: bool = False,
+) -> str | None:
     """The identity suffix this register row's OWN facts take (M094/S02).
 
     A row's person fact, its parent-cell edges and the ``register_child``
@@ -2161,7 +2163,11 @@ def _row_event_identity_suffix(row: _Row, document_text: str) -> str | None:
       parent cells build. A lone same-named row keeps the historical
       name-default routing: there is no ambiguity for the pair to resolve,
       and naming the default identity is what keeps its own row's data on
-      the person the crawl already resolved;
+      the person the crawl already resolved. ``lone_row_keeps_pair`` selects
+      the one caller that must NOT take that routing: the ``register_child``
+      candidate, whose pre-M094/S02 M050/S03 contract is that a date-less
+      child row's parent pair IS its endpoint identity (so the candidate
+      cannot fuse onto a same-named family-sheet child);
     * a row whose name is stated beside another row of the same name and
       parent pair under a different year (``_same_pair_sibling_suffixes``)
       adds its own stated year, so each same-named child keeps its own
@@ -2179,10 +2185,8 @@ def _row_event_identity_suffix(row: _Row, document_text: str) -> str | None:
     pair_suffix = _parent_pair_suffix(row)
     if pair_suffix is None:
         return None
-    same_name_rows = _identity_index(document_text).get(
-        _identity(row.given, row.surname), (),
-    )
-    if len(same_name_rows) < 2:
+    same_name_rows = _row_name_groups(document_text).get(row, (row,))
+    if len(same_name_rows) < 2 and not lone_row_keeps_pair:
         return None
     year_match = _YEAR_RE.search(row.birth_year or row.death_year or "")
     if year_match is not None:
@@ -2364,6 +2368,25 @@ def _stated_child_birth_data(
             continue
         stated[name_key] = own
     return stated
+
+
+@lru_cache(maxsize=1024)
+def _row_name_groups(document_text: str) -> dict[_Row, tuple[_Row, ...]]:
+    """The identity group each parsed row belongs to (M094/S02 T03).
+
+    ``_row_event_identity_suffix`` asks the document "does this name occur
+    more than once?" -- a question ``_identity_index`` has already
+    answered. This memoized reverse map (row -> the same tuple the index
+    holds) is built once per document text from that index, so the question
+    costs no ``_identity`` call per row (R083's one-per-row identity pass)
+    and no index read per row: one read at the cold build, as the memoization
+    pin records.
+    """
+    groups: dict[_Row, tuple[_Row, ...]] = {}
+    for rows in _identity_index(document_text).values():
+        for row in rows:
+            groups[row] = rows
+    return groups
 
 
 @lru_cache(maxsize=1024)
@@ -3300,7 +3323,9 @@ def register_candidates(
         # identity signal is the CHILD's own stated data (a birth-kind row
         # states it; the candidate carries it), and the child derivation is
         # deliberately not scoped by the sibling ambiguity guard.
-        child_identity_suffix = _row_event_identity_suffix(child_row, document_text)
+        child_identity_suffix = _row_event_identity_suffix(
+            child_row, document_text, lone_row_keeps_pair=True,
+        )
         result.candidates.append(RelationCandidate(
             raw_name=child_name,
             relation_type="parent-child",

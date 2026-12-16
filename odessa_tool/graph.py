@@ -7631,6 +7631,7 @@ class PersonGraph:
         *, residual_same_statement_merge: bool = True,
         day_level_birth_tolerance: bool = True,
         same_content_duplicate_merge: bool = True,
+        only_person_ids: frozenset[str] | None = None,
     ) -> None:
         """Collapse the duplicate same-named nodes the family rules prove are
         one person (see ``_duplicate_merge_allowed``), preserving the keeper
@@ -7642,8 +7643,20 @@ class PersonGraph:
         S03 same-year date relaxation; False restores the pre-S03
         year+month+day comparison exactly. ``same_content_duplicate_merge``
         (M077) threads the evidence-based same-content route and its field
-        rollback; False restores the legacy predicate exactly."""
+        rollback; False restores the legacy predicate exactly.
+
+        ``only_person_ids`` restricts the walk to the name groups those
+        identities belong to (M094/S02 T03): the post-crawl register
+        parent-pair completion makes a pair evidence-equal only AFTER the
+        consistency pass has returned, so the caller re-asks this same
+        predicate over exactly the children it just completed instead of
+        re-running the whole pass. None walks every group (the reconcile
+        contract)."""
         for group_ids in self._identity_groups(variant_table):
+            if only_person_ids is not None and not only_person_ids.intersection(
+                group_ids
+            ):
+                continue
             while True:
                 present = [pid for pid in group_ids if pid in self._people]
                 if len(present) < 2:
@@ -7691,6 +7704,42 @@ class PersonGraph:
                 self._merge_identity(
                     keeper_id, duplicate_id, "duplicate-identity", changes, logger,
                 )
+
+    def merge_duplicate_identities_for(
+        self,
+        variant_table: VariantTable,
+        person_ids: Iterable[str],
+        logger: logging.Logger | None = None,
+        *,
+        residual_same_statement_merge: bool = True,
+        day_level_birth_tolerance: bool = True,
+        same_content_duplicate_merge: bool = True,
+    ) -> list[FamilyConsistencyChange]:
+        """Re-ask the duplicate predicate over the name groups of
+        ``person_ids`` (M094/S02 T03).
+
+        The post-crawl register parent-pair completion runs AFTER
+        ``reconcile_family_consistency`` (adding an edge during the walk would
+        change lineage, see ``crawl._complete_register_parent_pairs``), so a
+        death-register identity that stated the father cell alone is only
+        evidence-equal to its birth identity once the completion has recorded
+        the family's own mother. This entry point collapses exactly those
+        pairs: the same conservative predicate and the same field rollbacks
+        the consistency pass uses, restricted to the completed children's
+        groups, never a new similarity measure (INV-02). Returns the changes
+        so the caller can report them on the shared name-free ledger."""
+        ids = frozenset(person_ids)
+        changes: list[FamilyConsistencyChange] = []
+        if not ids:
+            return changes
+        self._merge_duplicate_identities(
+            variant_table, changes, logger or logging.getLogger(__name__),
+            residual_same_statement_merge=residual_same_statement_merge,
+            day_level_birth_tolerance=day_level_birth_tolerance,
+            same_content_duplicate_merge=same_content_duplicate_merge,
+            only_person_ids=ids,
+        )
+        return changes
 
     @staticmethod
     def _move_identity_statements(
