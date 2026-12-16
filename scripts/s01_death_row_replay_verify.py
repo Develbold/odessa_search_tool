@@ -1,20 +1,29 @@
 """Verify the corrected death-attribution shape on the cached review corpus.
 
-M094/S01 (R165) acceptance check for SC1. It replays a reviewed subject
-entirely from the on-disk response cache through
-``scripts/reexport_cache_only.py`` -- whose session replaces the network
-transport with a raising sentinel, so a live request is structurally
-impossible -- and then reads the produced ``<base>_blood_relatives.ged``.
+M094/S01 (R165) acceptance check for SC1, extended by M094/S04 (T01) to
+cover SC2. It replays a reviewed subject entirely from the on-disk response
+cache through ``scripts/reexport_cache_only.py`` -- whose session replaces
+the network transport with a raising sentinel, so a live request is
+structurally impossible -- and then reads the produced
+``<base>_blood_relatives.ged``.
 
 The checked shape (all assertions are structural; the script embeds no
 person name, only the birth data that identifies the two same-named
 identities in the reference export):
 
-* the younger identity born 15 May 1844 in Neu Arcis carries NO ``DEAT``
-  event dated 28 Dec 1864 and no death row naming Portland 1973;
-* the elder identity born 1809 in Poland carries the 28 Dec 1864 death and
-  a name-free corroboration note from the attribution-time guard or the
-  post-crawl backstop.
+* SC1 -- the younger identity born 15 May 1844 in Neu Arcis carries NO
+  ``DEAT`` event dated 28 Dec 1864 and no death row naming Portland 1973;
+* SC1 -- the elder identity born 1809 in Poland carries the 28 Dec 1864
+  death and a name-free corroboration note from the attribution-time guard
+  or the post-crawl backstop;
+* SC2 -- each of the four sibling infants exports exactly once, as a single
+  ``INDI`` carrying both the pinned ``BIRT`` and the pinned ``DEAT`` date;
+* SC2 -- no ``INDI`` carries a ``DEAT`` but no ``BIRT`` (the b-less
+  death-only phantom class that ``@I4@``/``@I116@`` represented);
+* SC2 -- no father-only ``FAM`` (``HUSB`` without ``WIFE``) holds an infant
+  as a ``CHIL`` (the ``@F20@`` phantom father-only-family shape);
+* SC2 -- every infant is structured as a child of a family that records a
+  ``WIFE`` (the recorded-mother family, not a lone node).
 
 The reference export the roadmap quotes numbers the younger identity
 ``@I118@``; GEDCOM xrefs are assigned by position inside the filtered
@@ -63,7 +72,17 @@ _WITHHELD_DEATH_MARKERS = ("1864", "1973", "portland")
 _ELDER_DEATH_DAY = re.compile(r"\b28\s+DEC\s+1864\b", re.IGNORECASE)
 _CORROBORATION_NOTE = "Death attributed from a same-named identity"
 
+# The four sibling infants the fold must unite, anchored on the register's
+# own birth/death data (never a GEDCOM xref ordinal).
+_INFANT_PAIRS = (
+    ("31 AUG 1866", "20 OCT 1867"),
+    ("23 JAN 1870", "28 JAN 1870"),
+    ("25 FEB 1871", "27 FEB 1871"),
+    ("22 JAN 1874", "23 JAN 1874"),
+)
+
 _INDI_HEADER = re.compile(r"^0 @(I\d+)@ INDI\s*$")
+_FAM_HEADER = re.compile(r"^0 @(F\d+)@ FAM\s*$")
 
 
 def _indi_blocks(text: str) -> dict[str, list[str]]:
@@ -82,6 +101,65 @@ def _indi_blocks(text: str) -> dict[str, list[str]]:
         if current is not None:
             blocks[current].append(line)
     return blocks
+
+
+def _fam_blocks(text: str) -> dict[str, list[str]]:
+    """Split a GEDCOM into ``{xref: lines}`` keyed by the FAM xref."""
+    blocks: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        header = _FAM_HEADER.match(line)
+        if header:
+            current = f"@{header.group(1)}@"
+            blocks[current] = [line]
+            continue
+        if line.startswith("0 ") and not _FAM_HEADER.match(line):
+            current = None
+            continue
+        if current is not None:
+            blocks[current].append(line)
+    return blocks
+
+
+def _has_tag(lines: list[str], tag: str) -> bool:
+    """True when the record carries a level-1 tag (value or bare)."""
+    pattern = re.compile(rf"^1 {tag}(\s|$)")
+    return any(pattern.match(line) for line in lines)
+
+
+def _tag_values(lines: list[str], tag: str) -> list[str]:
+    """Every value of a level-1 tag (e.g. all ``CHIL`` xrefs)."""
+    pattern = re.compile(rf"^1 {tag}\s+(.+?)\s*$")
+    values: list[str] = []
+    for line in lines:
+        match = pattern.match(line)
+        if match:
+            values.append(match.group(1))
+    return values
+
+
+def _sub_tag_values(lines: list[str], tag: str, sub: str) -> list[str]:
+    """Every ``2 <sub>`` value under every occurrence of ``1 <tag>``."""
+    header = re.compile(rf"^1 {tag}(\s|$)")
+    value = re.compile(rf"^2 {sub}\s+(.+?)\s*$")
+    values: list[str] = []
+    inside = False
+    for line in lines:
+        if header.match(line):
+            inside = True
+            continue
+        if re.match(r"^1 ", line):
+            inside = False
+            continue
+        if inside:
+            match = value.match(line)
+            if match:
+                values.append(match.group(1))
+    return values
+
+
+def _normalized_date(value: str) -> str:
+    return " ".join(value.split()).upper()
 
 
 def _event_block(lines: list[str], tag: str) -> list[str]:
@@ -143,13 +221,22 @@ def _find_identity(blocks: dict[str, list[str]], *, birth_year: str,
     )
 
 
+def _read_export(gedcom_path: Path) -> str:
+    if not gedcom_path.is_file():
+        raise SystemExit(
+            "s01_death_row_replay_verify: FAILED -- the GEDCOM export does "
+            f"not exist ({gedcom_path.name})"
+        )
+    return gedcom_path.read_text(encoding="utf-8", errors="replace")
+
+
 def verify_gedcom(gedcom_path: Path) -> dict[str, object]:
-    """Return the name-free verification result for one GEDCOM export.
+    """Return the name-free SC1 verification result for one GEDCOM export.
 
     Raises ``SystemExit`` with a name-free failure message when the shape
     does not hold; a caller treats the return as a pass.
     """
-    text = gedcom_path.read_text(encoding="utf-8", errors="replace")
+    text = _read_export(gedcom_path)
     blocks = _indi_blocks(text)
     if not blocks:
         raise SystemExit(
@@ -216,6 +303,125 @@ def verify_gedcom(gedcom_path: Path) -> dict[str, object]:
         "individuals": len(blocks),
         "corroboration_note": True,
     }
+
+
+def verify_infant_fold(gedcom_path: Path) -> dict[str, object]:
+    """Return the name-free SC2 (infant fold + family) verification result.
+
+    Parses BOTH ``INDI`` and ``FAM`` records. Every assertion anchors on the
+    register's birth/death data or on GEDCOM structure -- never on an xref
+    ordinal and never on a name. Raises ``SystemExit`` with a name-free
+    failure message when the corrected shape does not hold.
+    """
+    text = _read_export(gedcom_path)
+    blocks = _indi_blocks(text)
+    if not blocks:
+        raise SystemExit(
+            "s01_death_row_replay_verify: FAILED -- the export contains no "
+            "INDI records"
+        )
+    families = _fam_blocks(text)
+
+    # (2) No b-less death-only phantom identity (the @I116@/@I4@ class).
+    b_less_death = sorted(
+        xref for xref, lines in blocks.items()
+        if _has_tag(lines, "DEAT") and not _has_tag(lines, "BIRT")
+    )
+    if b_less_death:
+        raise SystemExit(
+            "s01_death_row_replay_verify: FAILED -- "
+            f"{len(b_less_death)} individual(s) carry a DEAT but no BIRT "
+            "(the b-less death-only phantom class)"
+        )
+
+    # (1) Each pinned infant exports exactly once, with BIRT and DEAT.
+    infant_xrefs: list[str] = []
+    for birth, death in _INFANT_PAIRS:
+        want_birth = _normalized_date(birth)
+        want_death = _normalized_date(death)
+        birth_matches = sorted(
+            xref for xref, lines in blocks.items()
+            if want_birth in (
+                _normalized_date(value)
+                for value in _sub_tag_values(lines, "BIRT", "DATE")
+            )
+        )
+        if len(birth_matches) != 1:
+            raise SystemExit(
+                "s01_death_row_replay_verify: FAILED -- an infant birth "
+                f"anchor ({birth}) exports {len(birth_matches)} time(s); "
+                "the fold must leave exactly one identity"
+            )
+        death_matches = sorted(
+            xref for xref, lines in blocks.items()
+            if want_death in (
+                _normalized_date(value)
+                for value in _sub_tag_values(lines, "DEAT", "DATE")
+            )
+        )
+        if not death_matches:
+            raise SystemExit(
+                "s01_death_row_replay_verify: FAILED -- no individual "
+                f"carries the infant's pinned death date ({death})"
+            )
+        if death_matches != birth_matches:
+            raise SystemExit(
+                "s01_death_row_replay_verify: FAILED -- an infant's birth "
+                f"({birth_matches[0]}) and death ({death_matches[0]}) sit "
+                "on different identities (the birth+death split persisted)"
+            )
+        infant_xrefs.append(birth_matches[0])
+
+    infant_set = set(infant_xrefs)
+
+    # (3) No father-only family holds an infant (the @F20@ shape). A family
+    # that recorded only the father while listing the four infants is the
+    # phantom shape; the b-less phantoms it used to hold are refused above.
+    phantom_families: list[str] = []
+    for xref, lines in families.items():
+        children = _tag_values(lines, "CHIL")
+        if not children or _has_tag(lines, "WIFE"):
+            continue
+        if not _has_tag(lines, "HUSB"):
+            continue
+        if infant_set.intersection(children):
+            phantom_families.append(xref)
+    if phantom_families:
+        raise SystemExit(
+            "s01_death_row_replay_verify: FAILED -- "
+            f"{len(phantom_families)} father-only family(ies) hold an infant "
+            "child (the phantom father-only-family shape)"
+        )
+
+    # (4) Every infant is a child of a family that records its mother.
+    for xref in infant_xrefs:
+        mother_families = [
+            family for family, lines in families.items()
+            if xref in _tag_values(lines, "CHIL") and _has_tag(lines, "WIFE")
+        ]
+        if not mother_families:
+            raise SystemExit(
+                "s01_death_row_replay_verify: FAILED -- an infant "
+                f"({xref}) is not structured under a mother-bearing family"
+            )
+
+    return {
+        "verdict": "pass",
+        "infants": len(infant_xrefs),
+        "infant_xrefs": infant_xrefs,
+        "infant_deat": len(infant_xrefs),
+        "b_less_deat": len(b_less_death),
+        "father_only_infant_fams": len(phantom_families),
+        "individuals": len(blocks),
+        "families": len(families),
+    }
+
+
+def verify_export(gedcom_path: Path) -> dict[str, object]:
+    """Single verdict covering SC1 (identity) and SC2 (infant fold/family)."""
+    sc1 = verify_gedcom(gedcom_path)
+    sc2 = verify_infant_fold(gedcom_path)
+    return {**sc1, **sc2, "verdict": "pass"}
 
 
 def _fresh_output_dir(base: Path) -> Path:
@@ -308,7 +514,7 @@ def _run_replay(args: argparse.Namespace, output_dir: Path) -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Verify the corrected death-attribution shape on a "
-                    "cache-only replay (M094/S01, SC1).")
+                    "cache-only replay (M094/S01 SC1 + S04 SC2).")
     parser.add_argument("--given", required=True)
     parser.add_argument("--surname", required=True)
     parser.add_argument("--contact", required=True,
@@ -325,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.verify_only_gedcom is not None:
-        result = verify_gedcom(args.verify_only_gedcom)
+        result = verify_export(args.verify_only_gedcom)
         counts = "source=verify-only"
     else:
         if not args.cache_dir.is_dir():
@@ -338,7 +544,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         output_dir = _fresh_output_dir(args.output_dir)
         gedcom_path = _run_replay(args, output_dir)
-        result = verify_gedcom(gedcom_path)
+        result = verify_export(gedcom_path)
         report = json.loads((output_dir / "replay_report.json").read_text(encoding="utf-8"))
         counts = (
             f"cache_hits={report.get('cache_hits')} "
@@ -354,7 +560,13 @@ def main(argv: list[str] | None = None) -> int:
         f"elder={result['elder_xref']} "
         f"elder_deat_lines={result['elder_death_lines']} "
         f"corroboration_note={'yes' if result['corroboration_note'] else 'no'} "
-        f"individuals={result['individuals']} {counts}"
+        f"individuals={result['individuals']} "
+        f"families={result['families']} "
+        f"infants={result['infants']} "
+        f"infant_deat={result['infant_deat']} "
+        f"infant_xrefs={','.join(result['infant_xrefs'])} "
+        f"b_less_deat={result['b_less_deat']} "
+        f"father_only_infant_fams={result['father_only_infant_fams']} {counts}"
     )
     return 0
 

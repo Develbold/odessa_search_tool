@@ -2,7 +2,10 @@
 
 The verification script itself replays the reviewed corpus; these tests pin
 its pass/refuse logic on synthetic GEDCOM exports (INV-05: all names are
-from the committed synthetic pool) plus the fresh-clone loud skip.
+from the committed synthetic pool) plus the fresh-clone loud skip. The S04
+T01 pins cover SC2: the four-infant fold, the b-less death-only phantom
+class and the father-only-family shape (all anchored on dates and GEDCOM
+structure, never on a name or an xref ordinal).
 """
 
 from __future__ import annotations
@@ -64,6 +67,68 @@ def _write(tmp_path, text: str):
     return path
 
 
+# The four sibling infants, anchored on the register's own dates (M094/S02).
+_INFANTS = (
+    ("@I10@", "31 AUG 1866", "20 OCT 1867"),
+    ("@I11@", "23 JAN 1870", "28 JAN 1870"),
+    ("@I12@", "25 FEB 1871", "27 FEB 1871"),
+    ("@I13@", "22 JAN 1874", "23 JAN 1874"),
+)
+
+
+def _fam(xref: str, husband: str | None = None, wife: str | None = None,
+         children: tuple[str, ...] = ()) -> str:
+    lines = [f"0 {xref} FAM"]
+    if husband:
+        lines.append(f"1 HUSB {husband}")
+    if wife:
+        lines.append(f"1 WIFE {wife}")
+    for child in children:
+        lines.append(f"1 CHIL {child}")
+    return "\n".join(lines) + "\n"
+
+
+def _death_only(xref: str, death_date: str) -> str:
+    """A b-less death-only identity -- the @I4@/@I116@ phantom class."""
+    return (
+        f"0 {xref} INDI\n"
+        "1 NAME Peter /Kienholz/\n"
+        "1 DEAT\n"
+        f"2 DATE {death_date}\n"
+    )
+
+
+def _infant_blocks() -> list[str]:
+    return [
+        _indi(xref, birth, "Neu Arcis", death_date=death, death_place="Neu Arcis")
+        for xref, birth, death in _INFANTS
+    ]
+
+
+def _infant_export(*, wife: str | None = "@I9@",
+                   children: tuple[str, ...] | None = None) -> str:
+    fam = _fam(
+        "@F1@", husband="@I1@", wife=wife,
+        children=tuple(x for x, _b, _d in _INFANTS) if children is None else children,
+    )
+    return _export(*_infant_blocks(), fam)
+
+
+def _combined_export() -> str:
+    """SC1's two same-named identities plus the folded infants and family."""
+    elder = _indi(
+        "@I1@", "1809", "Poland",
+        death_date="28 DEC 1864", death_place="Neu Arcis",
+        notes=_CORROBORATION,
+    )
+    younger = _indi("@I2@", "15 MAY 1844", "Neu Arcis")
+    fam = _fam(
+        "@F1@", husband="@I1@", wife="@I2@",
+        children=tuple(x for x, _b, _d in _INFANTS),
+    )
+    return _export(elder, younger, *_infant_blocks(), fam)
+
+
 def test_corrected_shape_passes(tmp_path):
     result = verify.verify_gedcom(_write(tmp_path, _corrected()))
     assert result["verdict"] == "pass"
@@ -111,6 +176,135 @@ def test_malformed_export_without_indi_is_refused(tmp_path):
 def test_indi_blocks_split_on_independent_records():
     blocks = verify._indi_blocks(_corrected())
     assert set(blocks) == {"@I1@", "@I2@"}
+
+
+def test_fam_blocks_split_on_independent_records():
+    text = _export(
+        _fam("@F1@", husband="@I1@", wife="@I2@", children=("@I3@",)),
+        _fam("@F2@", husband="@I4@", wife="@I5@"),
+    )
+    blocks = verify._fam_blocks(text)
+    assert set(blocks) == {"@F1@", "@F2@"}
+    assert verify._tag_values(blocks["@F1@"], "CHIL") == ["@I3@"]
+
+
+# ---------------------------------------------------------------------------
+# SC2 -- each infant exports once with birth+death, no phantom class
+# ---------------------------------------------------------------------------
+
+def test_four_infant_fold_shape_passes(tmp_path):
+    result = verify.verify_infant_fold(_write(tmp_path, _infant_export()))
+    assert result["verdict"] == "pass"
+    assert result["infants"] == 4
+    assert result["infant_deat"] == 4
+    assert result["infant_xrefs"] == [x for x, _b, _d in _INFANTS]
+    assert result["b_less_deat"] == 0
+    assert result["father_only_infant_fams"] == 0
+    assert result["families"] == 1
+
+
+def test_b_less_death_only_phantom_is_refused(tmp_path):
+    fam = _fam(
+        "@F1@", husband="@I1@", wife="@I9@",
+        children=tuple(x for x, _b, _d in _INFANTS),
+    )
+    text = _export(*_infant_blocks(), _death_only("@I20@", "20 OCT 1867"), fam)
+    with pytest.raises(SystemExit, match="DEAT but no BIRT"):
+        verify.verify_infant_fold(_write(tmp_path, text))
+
+
+def test_phantom_father_only_family_is_refused(tmp_path):
+    # The @F20@ shape: a father-only family holding the infant children.
+    fam = _fam(
+        "@F1@", husband="@I1@", wife=None,
+        children=tuple(x for x, _b, _d in _INFANTS),
+    )
+    text = _export(*_infant_blocks(), fam)
+    with pytest.raises(SystemExit, match="father-only family"):
+        verify.verify_infant_fold(_write(tmp_path, text))
+
+
+def test_infant_outside_a_mother_bearing_family_is_refused(tmp_path):
+    text = _export(*_infant_blocks())
+    with pytest.raises(SystemExit, match="mother-bearing family"):
+        verify.verify_infant_fold(_write(tmp_path, text))
+
+
+def test_duplicate_infant_birth_identity_is_refused(tmp_path):
+    duplicate = _indi(
+        "@I21@", "23 JAN 1870", "Neu Arcis",
+        death_date="28 JAN 1870", death_place="Neu Arcis",
+    )
+    fam = _fam(
+        "@F1@", husband="@I1@", wife="@I9@",
+        children=tuple(x for x, _b, _d in _INFANTS),
+    )
+    text = _export(*_infant_blocks(), duplicate, fam)
+    with pytest.raises(SystemExit, match="exports 2 time"):
+        verify.verify_infant_fold(_write(tmp_path, text))
+
+
+def test_split_birth_and_death_identities_are_refused(tmp_path):
+    # A birth identity without its death, and a same-named death identity
+    # anchored on a different birth date -- the pre-fold split shape.
+    split = _indi(
+        "@I21@", "30 JAN 1870", "Neu Arcis",
+        death_date="28 JAN 1870", death_place="Neu Arcis",
+    )
+    blocks = []
+    for xref, birth, death in _INFANTS:
+        if birth == "23 JAN 1870":
+            blocks.append(_indi(xref, birth, "Neu Arcis"))
+            blocks.append(split)
+        else:
+            blocks.append(
+                _indi(xref, birth, "Neu Arcis", death_date=death,
+                      death_place="Neu Arcis")
+            )
+    fam = _fam(
+        "@F1@", husband="@I1@", wife="@I9@",
+        children=tuple(x for x, _b, _d in _INFANTS),
+    )
+    with pytest.raises(SystemExit, match="different identities"):
+        verify.verify_infant_fold(_write(tmp_path, _export(*blocks, fam)))
+
+
+def test_infant_missing_its_pinned_death_is_refused(tmp_path):
+    blocks = []
+    for xref, birth, death in _INFANTS:
+        if birth == "31 AUG 1866":
+            blocks.append(_indi(xref, birth, "Neu Arcis"))
+        else:
+            blocks.append(
+                _indi(xref, birth, "Neu Arcis", death_date=death,
+                      death_place="Neu Arcis")
+            )
+    fam = _fam(
+        "@F1@", husband="@I1@", wife="@I9@",
+        children=tuple(x for x, _b, _d in _INFANTS),
+    )
+    with pytest.raises(SystemExit, match="pinned death date"):
+        verify.verify_infant_fold(_write(tmp_path, _export(*blocks, fam)))
+
+
+def test_missing_export_path_is_refused(tmp_path):
+    with pytest.raises(SystemExit, match="does not exist"):
+        verify.verify_infant_fold(tmp_path / "absent.ged")
+
+
+def test_verify_export_covers_sc1_and_sc2(tmp_path):
+    result = verify.verify_export(_write(tmp_path, _combined_export()))
+    assert result["verdict"] == "pass"
+    assert result["younger_xref"] == "@I2@"
+    assert result["elder_xref"] == "@I1@"
+    assert result["infants"] == 4
+    assert result["b_less_deat"] == 0
+    assert result["father_only_infant_fams"] == 0
+
+
+def test_verify_export_refuses_when_only_sc1_holds(tmp_path):
+    with pytest.raises(SystemExit, match="infant birth anchor"):
+        verify.verify_export(_write(tmp_path, _corrected()))
 
 
 def test_missing_cache_is_a_loud_skip_exit_zero(tmp_path, capsys):
