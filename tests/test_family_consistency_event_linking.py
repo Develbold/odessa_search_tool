@@ -134,6 +134,37 @@ def test_child_with_two_same_named_fathers_keeps_the_mothers_spouse():
     assert grandfather.id in reassigns[0].related_ids
 
 
+def test_grandmother_as_mother_does_not_repoint_the_father_onto_the_grandfather():
+    """M094 review (item 2): the death register's mother cell names the
+    father's own recorded mother (the grandmother). ``_reconcile_children_with_mothers``
+    must NOT treat that grandmother as a real mother and move the child's
+    father edge onto her spouse (the grandfather) -- the father edge is
+    already correct, and the later grandmother gate withholds the
+    grandmother edge instead."""
+    graph = PersonGraph()
+    grandfather = _person(graph, "Konrad", "Steinmark", suffix="1809", sex="M")
+    grandmother = _person(graph, "Rosina", "Herrmann", sex="F")
+    father = _person(graph, "Peter", "Steinmark", suffix="1844", sex="M")
+    child = _person(graph, "Johann", "Steinmark", birth_year="23 Jan 1870")
+
+    _edge(graph, grandfather.id, grandmother.id, "spouse")
+    graph.record_marriage(grandfather.id, grandmother.id, "1826", "Poland")
+    _edge(graph, grandfather.id, father.id, "parent-child")
+    _edge(graph, grandmother.id, father.id, "parent-child")
+    # The death register's wrong mother cell: the child's recorded parents
+    # are the father plus the grandmother (not the real mother).
+    _edge(graph, father.id, child.id, "parent-child")
+    _edge(graph, grandmother.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    # The father edge stays on the father; the grandfather never becomes the
+    # child's parent, and no wrong-generation re-point is recorded.
+    assert _has_edge(graph, father.id, child.id, "parent-child")
+    assert not _has_edge(graph, grandfather.id, child.id, "parent-child")
+    assert _changes(changes, "reassign-child") == []
+
+
 # ---------------------------------------------------------------------------
 # 2. An impossible death moves to the parent whose origin the remark matches
 # ---------------------------------------------------------------------------

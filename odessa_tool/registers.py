@@ -2109,7 +2109,12 @@ def _same_pair_sibling_suffixes(
                 # One stated year for this name + pair is one event (or one
                 # row restated): nothing to split on.
                 continue
-            for row, year in entries:
+            # The FIRST row in document order keeps the name's default
+            # identity, exactly as the family-sheet rule does (M050/S02:
+            # first-listed same-named child = default, later ones suffixed).
+            # Marking only the later rows keeps the two documents' statements
+            # of one child on ONE identity (M094 review required change 4).
+            for row, year in entries[1:]:
                 marked.add(
                     ((normalize_name(row.given), normalize_name(row.surname)),
                      pair_suffix, year)
@@ -2855,6 +2860,7 @@ def register_candidates(
             identity_source="parent-pair" if person_suffix else None,
             death_context=row.death_context,
             origin_birth_place=row.origin_place,
+            bare_death_row=bool(row.death_year or row.death_place),
         ))
         if split_by_parents:
             if suffix is None:

@@ -1657,6 +1657,16 @@ class PersonFact:
     # fact built without an origin column, so existing construction sites
     # are unchanged.
     origin_birth_place: str | None = None
+    # True when this fact is a BARE dated death row -- a name plus a death,
+    # no family anchor: the columnar death register's row, or a GEDLIST
+    # ``+`` death line. That is the only shape the crawl's death-row
+    # attribution guard exists for (M094/S01 T02): a bare row cannot choose
+    # between two same-named identities by name. A family-sheet death
+    # remark on the person's own restated row is NOT bare -- the sheet
+    # anchors the person -- so it stays False and the guard never fires for
+    # it (M094 review required change 3). False by default; set only by the
+    # register and GEDLIST producers.
+    bare_death_row: bool = False
 
 
 @dataclass

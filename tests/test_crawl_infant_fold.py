@@ -530,8 +530,14 @@ def test_death_register_reused_given_name_keeps_its_own_year_suffix():
     same-named rows of a DIFFERENT couple, so ``split_by_parents`` is true and
     the pair suffix alone fused the 1870 and 1874 Peter-family death rows onto
     ONE b-less identity (the 1870 death then became a conflicting statement on
-    the 1874 infant). The row's own stated year must win over the plain pair
-    suffix whenever the same name+pair is stated under two years."""
+    the 1874 infant).
+
+    M094 review required change 4 aligns this with the family-sheet rule
+    (M050/S02): the FIRST same-named sibling of one pair keeps the pair
+    routing -- the identity the sheet's default child already joined -- and
+    every LATER sibling of that pair is disambiguated by its own stated year.
+    The two deaths therefore never fuse, and the year signal never renames
+    another couple's rows."""
     from odessa_tool import registers
 
     # Two other couples of the same given name: what makes split_by_parents
@@ -557,7 +563,9 @@ def test_death_register_reused_given_name_keeps_its_own_year_suffix():
         for fact in result.person_facts
         if fact.raw_name == f"Johann {_FAMILY}" and fact.death_year
     }
-    assert suffixes.get("23 Jan 1870") == "1870", suffixes
+    # The FIRST same-named sibling keeps the pair routing (no year split);
+    # the LATER sibling takes its own year suffix.
+    assert suffixes.get("23 Jan 1870").startswith("register-parents "), suffixes
     assert suffixes.get("23 Jan 1874") == "1874", suffixes
     # The other couples' rows keep their own pair suffix (no year split: one
     # stated year for that name+pair), so the year signal is scoped to the
@@ -684,14 +692,46 @@ def test_real_register_geometry_exports_each_infant_once(
     ]
 
     # Every action that produced this shape is on the name-free ledger, and
-    # the 1870 Johann's duplicate collapse is recorded with its own years
-    # (the parent-pair completion is what made that pair evidence-equal).
+    # the 1870 Johann's fold is recorded with its own years (the death row's
+    # b-less pair identity folds onto the birth identity the sheet and the
+    # birth register both joined -- the aligned same-named-sibling routing of
+    # M094 review required change 4).
     ledger = _consistency_lines(caplog) + _attribution_lines(caplog)
     assert any("action=merge-identity" in line for line in ledger), ledger
     assert any(
-        "reason=duplicate-identity" in line
+        "reason=child-birth-death-linked" in line
         and "birth=23 Jan 1870" in line
         and "death=28 Jan 1870" in line
         for line in ledger
     ), ledger
     _assert_name_free(ledger)
+
+
+def test_same_named_infant_as_root_exports_once_with_sheet_first(
+    monkeypatch, tmp_path, caplog,
+):
+    """M094 review required change 4: with a same-named infant as the crawl
+    root and sheet-before-register hit order, the register birth row and the
+    sheet facts must resolve to ONE identity (the aligned same-named-sibling
+    routing), so the 1870 Johann exports once with its birth AND death and no
+    b-less split fragment -- and its parent cells are the family's recorded
+    couple, never the grandfather."""
+    graph = _run(monkeypatch, tmp_path, caplog, root="Johann", with_sheet=True)
+    johanns = _named(graph, "Johann")
+    assert len(johanns) == 2, [
+        (person.id, person.birth_year, person.death_year) for person in johanns
+    ]
+    assert {(person.birth_year, person.death_year) for person in johanns} == {
+        ("23 Jan 1870", "28 Jan 1870"),
+        ("22 Jan 1874", "23 Jan 1874"),
+    }
+
+    father = _one(graph, _FATHER)
+    mother = _one(graph, _MOTHER, _MOTHER_SURNAME)
+    for person in johanns:
+        # ONE node per infant on the family's recorded couple -- no split
+        # fragment and no grandfather (Konrad) parent edge.
+        assert set(graph.parents_of(person.id)) == {father.id, mother.id}, (
+            person.id, sorted(graph.parents_of(person.id)),
+        )
+    _assert_name_free(_consistency_lines(caplog) + _attribution_lines(caplog))

@@ -1585,6 +1585,14 @@ def _fact_for(person: GsPerson, record: GsRecord, url: str):
         is_subject=True,
         document_url=url,
         evidence={"name": record.raw_line},
+        # A ``+`` death line names only the deceased: a bare death row, the
+        # one shape the crawl's death-row attribution guard exists for
+        # (M094 review required change 3). A combined birth+death line
+        # carries its own birth data (self-identifying) and is not bare.
+        bare_death_row=(
+            bool(person.death_date or person.death_place)
+            and person.birth_date is None
+        ),
     )
 
 

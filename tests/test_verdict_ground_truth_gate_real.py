@@ -249,6 +249,11 @@ def test_corpus_gate_teeth_fail_on_a_broken_contract(monkeypatch, tmp_path):
     with pytest.raises(AssertionError):
         run(recall_gap)
 
+    wrong_growth = dict(baseline)
+    wrong_growth["incorrect_reported"] = baseline["incorrect_reported"] + 1
+    with pytest.raises(AssertionError):
+        run(wrong_growth)
+
     with pytest.raises(AssertionError):
         run(dict(baseline), corpus_id="deadbeef0000")
 
@@ -359,4 +364,16 @@ def test_real_corpus_gate_pins_floor_and_baseline(tmp_path):
         f"recalls_open_work={counts['recalls_open_work']} != "
         f"recalls_total={counts['recalls_total']} (recalls_failed="
         f"{counts['recalls_failed']})."
+    )
+
+    # (e) No wrong-fact growth: reviewed-wrong facts the export still reports
+    # must not grow past the pinned baseline. The 2026-12-16 M094 raise moved
+    # ``incorrect_reported`` 1 -> 20 un-accounted, so it is pinned as a
+    # CEILING (M094 review required change 5): a growth is a regression, not
+    # a silent drift the attribution changes could have caused.
+    assert counts["incorrect_reported"] <= baseline["incorrect_reported"], (
+        "verdict-ground-truth gate regressed: "
+        f"incorrect_reported={counts['incorrect_reported']} grew past the "
+        f"pinned baseline {baseline['incorrect_reported']} -- the export now "
+        "reports more reviewed-wrong facts."
     )

@@ -3850,6 +3850,7 @@ def process_search_hit(
         death_withheld = False
         if (
             (pf.death_year or pf.death_place)
+            and pf.bare_death_row
             and fact_person.id in preexisting_same_name_ids
             and len(preexisting_same_name_ids) > 1
         ):
@@ -3882,6 +3883,16 @@ def process_search_hit(
                 # First statement of this identity's birth data; the record
                 # itself is the corroboration (see the comment above).
                 corroborated = True
+            else:
+                # M094 review (required change 2): a pre-existing b-less
+                # landing identity receiving a data-less death fact must
+                # still consult the predicate. On a second read of the same
+                # register (re-run/replay seams) the identity's recorded
+                # parents/death already corroborate the row; skipping this
+                # check routed the death onto a DIFFERENT same-named person
+                # (leaving both carrying the identical death) or persisted a
+                # false withhold note on an identity whose death is recorded.
+                corroborated = _corroborates(fact_person.id)
             if not corroborated:
                 corroborating = [
                     candidate

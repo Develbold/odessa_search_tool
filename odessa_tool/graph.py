@@ -5699,6 +5699,16 @@ class PersonGraph:
                 if father_id not in fathers:
                     continue
             else:
+                # M094 review (item 2): a single "mother" who is actually
+                # the recorded father's OWN mother is the register's
+                # grandmother-as-mother shape -- she is not this child's
+                # mother, so the father edge is already correct and must not
+                # be re-pointed onto her spouse (the grandfather). The
+                # grandmother gate withholds that mother edge later; skipping
+                # the re-point here stops this pass from manufacturing a
+                # grandfather edge in the window before it runs.
+                if mother_id in self.parents_of(fathers[0]):
+                    continue
                 # A single wrong-generation father: only a recorded marriage
                 # that begins no later than the child's birth justifies the
                 # move (a previous marriage must keep its own father).
@@ -9987,6 +9997,17 @@ class PersonGraph:
             return ()
         shared = birth_parents & death_parents
         if not shared:
+            # A side that states no parents is left alone unless both sides
+            # are equally empty (the equal-set arm above already returns ()
+            # for that case). The origin-corroborated arm is about a b-less
+            # death identity whose recorded parents belong to a DIFFERENT
+            # family, so it requires BOTH sides to state parents: a
+            # parentless death identity whose origin/event place happens to
+            # equal the birth identity's birth place must not fold on name +
+            # window + place equality alone (M094 review: the grandfather/
+            # father-onto-son self-loop class).
+            if not death_parents or not birth_parents:
+                return None
             death = self._people.get(death_id)
             birth = self._people.get(birth_id)
             death_place = None

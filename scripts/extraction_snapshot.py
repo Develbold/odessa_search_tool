@@ -114,6 +114,11 @@ def snapshot_extraction(
         # the byte-stable extraction contract, exactly like
         # ``ParentChildFact.parent_sex``/``parent_cell_origin`` below.
         fact.pop("row_name_is_fact_subject", None)
+        # M094 review: ``bare_death_row`` is crawl ROUTING metadata (which
+        # facts are the bare name+death rows the death-attribution guard
+        # exists for), not an extraction fact -- dropped so the byte-stable
+        # contract is unchanged.
+        fact.pop("bare_death_row", None)
         # Section 12: the partially-named row's source anchor is routing
         # metadata (which source row identified this person), never an
         # extraction fact.
