@@ -207,6 +207,12 @@ class GateResult:
     # Name-free loss records: {"fact_id", "kind", "reason"}.  Names and
     # values never enter these; they live only in the gitignored report.
     losses: list = field(default_factory=list)
+    # Name-free incorrect-record records (M094 review item 1): the reviewed-
+    # incorrect facts the export still reports, so a growth in
+    # ``incorrect_reported`` is auditable -- {"fact_id", "kind", "field"},
+    # never a name or value. Mirrors ``losses``; lives only in the gitignored
+    # report.
+    incorrects: list = field(default_factory=list)
     recall_details: list = field(default_factory=list)
 
     @property
@@ -446,6 +452,13 @@ def evaluate_gate(
             continue
         if verdict == "incorrect":
             result.incorrect_reported += 1
+            result.incorrects.append(
+                {
+                    "fact_id": fact_id,
+                    "kind": fact.kind,
+                    "field": _loss_field_label(fact),
+                }
+            )
             continue
         # correct-marked fact: the floor gate.
         result.correct_total += 1
@@ -550,6 +563,10 @@ def format_report_json(
         "losses": [
             {**loss, "fact": _fact_label(orig_export, orig_export.facts_by_id[loss["fact_id"]])}
             for loss in result.losses
+        ],
+        "incorrects": [
+            {**inc, "fact": _fact_label(orig_export, orig_export.facts_by_id[inc["fact_id"]])}
+            for inc in result.incorrects
         ],
         "recalls": result.recall_details,
     }

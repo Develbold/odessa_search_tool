@@ -413,6 +413,184 @@ def test_accepted_parent_child_candidate_failing_the_structural_check_is_withhel
     ]
 
 
+# ---------------------------------------------------------------------------
+# Death-before-birth: the parent's RESOLVED dated death (R167, S03)
+# ---------------------------------------------------------------------------
+
+
+def _parent_and_child(
+    graph: PersonGraph, *, death_year: str | None,
+) -> tuple:
+    """A parent carrying *death_year* and a data-less child node.
+
+    The parent's birth year (1840) is far enough from every child year the
+    tests state that the birth-gap arm stays silent -- only the death arm
+    can withhold -- and the child starts with no birth data so the
+    candidate's own stated year is the only one in play.
+    """
+    parent = _person(graph, "Sterbweiderich", "Steinmark", 0)
+    graph.merge_person_attrs(parent.id, birth_year="1840", death_year=death_year)
+    child = _person(graph, "Lydia", "Steinmark", 0)
+    return parent, child
+
+
+def test_parent_dated_death_before_child_birth_withholds_the_edge(tmp_path):
+    """A parent who died in 1864 cannot have a child stated born in 1870.
+
+    The F5 impossible-children shape: the parent's RESOLVED dated death
+    precedes the child's stated birth by more than the one-year posthumous
+    allowance.  The edge is withheld, both Person nodes stay, and INV-03's
+    note naming the measured gap is left on BOTH endpoints.
+    """
+    graph = PersonGraph()
+    parent, child = _parent_and_child(graph, death_year="1864")
+
+    fact = make_parent_child(relative_birth_year=1870)
+    store = _store(tmp_path, fact)
+    _accept(store, fact)
+
+    result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    (outcome,) = result.withheld
+    assert outcome.code == crawl.CANDIDATE_WITHHOLD_SANITY
+    assert "parent died" in (outcome.reason or "")
+    assert "before child's birth" in (outcome.reason or "")
+    assert "6y" in (outcome.reason or "")
+    assert not list(graph.relationships())
+    # INV-03: both endpoints keep a reviewable note; neither node was lost.
+    for person in (parent, child):
+        assert any(
+            "Not linked as parent-child" in note
+            for note in graph.get_person(person.id).notes
+        )
+
+
+def test_parent_death_one_year_before_child_birth_keeps_the_edge(tmp_path):
+    """The equal-to-boundary gap (1y) is the allowed posthumous window.
+
+    ``child_birth.year - parent_death.year == MAX_POSTHUMOUS_BIRTH_YEARS``
+    must not withhold: the check fires only when the gap EXCEEDS the
+    allowance, so the edge is applied.
+    """
+    graph = PersonGraph()
+    parent, child = _parent_and_child(graph, death_year="1869")
+
+    fact = make_parent_child(relative_birth_year=1870)
+    store = _store(tmp_path, fact)
+    _accept(store, fact)
+
+    result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    (outcome,) = result.applied
+    assert outcome.code == "ok"
+    (edge,) = list(graph.relationships())
+    assert (edge.person_a, edge.person_b, edge.type) == (
+        parent.id, child.id, "parent-child",
+    )
+    assert not result.withheld
+
+
+def test_missing_parent_death_year_stays_silent(tmp_path):
+    """No recorded death is no evidence of one: the edge is applied."""
+    graph = PersonGraph()
+    _parent, _child = _parent_and_child(graph, death_year=None)
+
+    fact = make_parent_child(relative_birth_year=1870)
+    store = _store(tmp_path, fact)
+    _accept(store, fact)
+
+    result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    assert len(result.applied) == 1
+    assert not result.withheld
+    assert len(list(graph.relationships())) == 1
+
+
+def test_unparseable_parent_death_year_stays_silent(tmp_path):
+    """A death year ``parse_date`` cannot read is not a measured death.
+
+    ``death_year="circa 1864"`` parses to None, so the death arm has no
+    date to compare and stays silent -- the candidate is applied.
+    """
+    graph = PersonGraph()
+    _parent, _child = _parent_and_child(graph, death_year="circa 1864")
+
+    fact = make_parent_child(relative_birth_year=1870)
+    store = _store(tmp_path, fact)
+    _accept(store, fact)
+
+    result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    assert len(result.applied) == 1
+    assert not result.withheld
+    assert len(list(graph.relationships())) == 1
+
+
+def test_death_before_birth_withhold_logs_one_name_free_ledger_line(
+    tmp_path, caplog,
+):
+    """One `[candidate-ledger]` withhold line, ids only (INV-05).
+
+    The line is the ``chronological-gap`` vocabulary with the two person
+    ids -- never a name, a place or a document snippet.
+    """
+    graph = PersonGraph()
+    parent, child = _parent_and_child(graph, death_year="1864")
+
+    fact = make_parent_child(relative_birth_year=1870)
+    store = _store(tmp_path, fact)
+    _accept(store, fact)
+
+    with caplog.at_level(logging.DEBUG):
+        crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    ledger = [
+        record.getMessage() for record in caplog.records
+        if "[candidate-ledger]" in record.getMessage()
+    ]
+    withhold_lines = [
+        line for line in ledger
+        if "decision=withhold" in line and "reason=chronological-gap" in line
+    ]
+    assert len(withhold_lines) == 1
+    (line,) = withhold_lines
+    assert f"subject={parent.id}" in line
+    assert f"relative={child.id}" in line
+    for leaked in (
+        "Sterbweiderich", "Lydia", "Steinmark", _SNIPPET, "Arzis",
+        fact.evidence_snippet,
+    ):
+        assert leaked not in line
+
+
+def test_death_before_birth_withhold_is_read_only_for_edges_and_identity(tmp_path):
+    """The chronology refuse keeps both nodes and adds no edge or identity.
+
+    Every person present before the pass is present after it, the edge set
+    is untouched (``topology_version`` unchanged) and no node was minted
+    (``identity_version`` unchanged) -- the withhold itself is a pure note
+    on the two existing endpoints.
+    """
+    graph = PersonGraph()
+    parent, child = _parent_and_child(graph, death_year="1864")
+    people_before = sorted(person.id for person in graph.people())
+    topology_before = graph.topology_version
+    identity_before = graph.identity_version
+
+    fact = make_parent_child(relative_birth_year=1870)
+    store = _store(tmp_path, fact)
+    _accept(store, fact)
+
+    result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    assert len(result.withheld) == 1
+    assert sorted(person.id for person in graph.people()) == people_before
+    assert {parent.id, child.id} <= {person.id for person in graph.people()}
+    assert not list(graph.relationships())
+    assert graph.topology_version == topology_before
+    assert graph.identity_version == identity_before
+
+
 def test_same_sex_spouse_candidate_is_withheld_with_a_note(tmp_path):
     """The document path's same-sex spouse guard also guards a review accept."""
     graph = PersonGraph()

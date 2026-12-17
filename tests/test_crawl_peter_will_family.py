@@ -62,15 +62,24 @@ _FATHER_SHEET = (
 
 _REG_HEADER = (
     "Last, First                   Date   Year Place         Father          "
-    "Mother                   Film/It   Pge"
+    "Mother                   Film/It   Pge  Birthplace"
 )
 
 
-def _reg_row(name, day_month, year_place, father, mother, film="2766533/1", pge="14"):
-    """One REG-FM data row at the parser's own column starts."""
+def _reg_row(
+    name, day_month, year_place, father, mother, film="2766533/1", pge="14",
+    origin="",
+):
+    """One REG-FM data row at the parser's own column starts.
+
+    ``origin`` fills the death register's ``Birthplace`` column -- the
+    deceased's stated ORIGIN (M094/S01 T01), which a death-kind document
+    keeps out of the event place. Birth-kind rows leave it empty, where the
+    same label stays an empty when-column exactly as before.
+    """
     return (
         f"{name:<30}{day_month:<7}{year_place:<19}{father:<16}{mother:<25}"
-        f"{film:<10}{pge}"
+        f"{film:<10}{pge:<5}{origin}"
     )
 
 
@@ -78,14 +87,20 @@ def _register(title, rows):
     return "\n".join([title, "", _REG_HEADER, *rows]) + "\n"
 
 
-# The death register's Peter row states only the name, the death date and the
-# death place (``Sarata``), so the row's death datum lands on whichever Peter
-# identity is the current default -- the son. The Christina row names the
-# couple and is the child death record the pass must link to her birth.
+# The death register's Peter row states the death EVENT place (``Neu
+# Arcis``) and, in the real arc186db.txt geometry, the deceased's ORIGIN
+# (``Sarata``) in its Birthplace column. Pre-M094/S01 the fixture had no
+# such column, so ``Sarata`` doubled as the event place -- a shape that can
+# no longer corroborate the father now that the row states its true origin.
+# The Christina row names the couple and is the child death record the pass
+# must link to her birth.
 _DEATH_REGISTER = _register(
     "Neu Arcis Death Records, 1860-1870 (R. Vennhaus)",
     [
-        _reg_row("Kienholz, Peter", "28 Dec", "1864 Sarata", "", "", pge="14"),
+        _reg_row(
+            "Kienholz, Peter", "28 Dec", "1864 Neu Arcis", "", "",
+            pge="14", origin="Sarata",
+        ),
         _reg_row("Kienholz, Christina", "20 Oct", "1867 Neu Arcis", "Peter", "Quellmoor, Rosine", pge="15"),
         _reg_row("Dornfeld, Jakob", "28 Dec", "1861 Neu Arcis", "Johann", "Quellmoor, Eva", pge="109"),
         _reg_row("Kessler, Magdalene", "15 Jul", "1860 Arzis", "Friedrich", "Weber, Christina", pge="18"),
@@ -232,12 +247,27 @@ def test_two_generation_family_reconciles_to_a_consistent_shape(monkeypatch, tmp
     assert christinas[0].birth_year == "31 Aug 1866"
     assert christinas[0].death_year is not None and "1867" in christinas[0].death_year
 
-    # The pass recorded its decisions at DEBUG, name-free.
+    # The pass recorded its decisions at DEBUG, name-free. The death reached
+    # the father either through the attribution-time death-row guard (both
+    # Peters already existed when the row was read: the family-consistency
+    # moves are then not needed) or through the post-crawl parent-origin
+    # backstop (the father was minted after the death row). M094/S01 T03
+    # pins both paths in tests/test_crawl_death_row_corroboration.py; this
+    # acceptance test requires at least one name-free line recording the
+    # decision.
     ledger = _ledger(caplog)
-    assert any("action=reassign-death" in line for line in ledger), ledger
+    attribution = [
+        record.getMessage() for record in caplog.records
+        if "[death-attribution]" in record.getMessage()
+    ]
+    assert (
+        any("action=reassign-death" in line for line in ledger)
+        or any("action=route-death" in line for line in attribution)
+    ), (ledger, attribution)
     assert any("action=merge-identity" in line for line in ledger), ledger
-    for line in ledger:
+    for line in ledger + attribution:
         assert "Kienholz" not in line and "Christina" not in line
+        assert "Sarata" not in line and "Neu Arcis" not in line
         assert "http" not in line.lower()
 
     # Idempotent: a second pass finds nothing left to correct.

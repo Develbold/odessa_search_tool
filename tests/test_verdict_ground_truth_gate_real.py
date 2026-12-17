@@ -186,8 +186,10 @@ def test_golden_baseline_is_well_formed_and_name_free():
     # Deliberate duplication of the recorded real-corpus total: the golden
     # may be raised after a reviewed improvement, but lowering it (or a
     # hand-edit that weakens the baseline) fails here even where the corpus
-    # itself is unreachable. 751 is the 2026-11-23 D214 repair total.
-    assert counts["correct_found"] >= 751
+    # itself is unreachable. 7721 is the 2026-12-16 M094/S04 raise total
+    # (history: 141 on 2026-11-04, 751 on 2026-11-23, 6996 measured
+    # 2026-12-11 without a re-pin, 7721 measured and re-pinned here).
+    assert counts["correct_found"] >= 7721
 
 
 def test_corpus_gate_teeth_fail_on_a_broken_contract(monkeypatch, tmp_path):
@@ -246,6 +248,11 @@ def test_corpus_gate_teeth_fail_on_a_broken_contract(monkeypatch, tmp_path):
     recall_gap["recalls_failed"] = baseline["recalls_failed"] + 1
     with pytest.raises(AssertionError):
         run(recall_gap)
+
+    wrong_growth = dict(baseline)
+    wrong_growth["incorrect_reported"] = baseline["incorrect_reported"] + 1
+    with pytest.raises(AssertionError):
+        run(wrong_growth)
 
     with pytest.raises(AssertionError):
         run(dict(baseline), corpus_id="deadbeef0000")
@@ -357,4 +364,16 @@ def test_real_corpus_gate_pins_floor_and_baseline(tmp_path):
         f"recalls_open_work={counts['recalls_open_work']} != "
         f"recalls_total={counts['recalls_total']} (recalls_failed="
         f"{counts['recalls_failed']})."
+    )
+
+    # (e) No wrong-fact growth: reviewed-wrong facts the export still reports
+    # must not grow past the pinned baseline. The 2026-12-16 M094 raise moved
+    # ``incorrect_reported`` 1 -> 20 un-accounted, so it is pinned as a
+    # CEILING (M094 review required change 5): a growth is a regression, not
+    # a silent drift the attribution changes could have caused.
+    assert counts["incorrect_reported"] <= baseline["incorrect_reported"], (
+        "verdict-ground-truth gate regressed: "
+        f"incorrect_reported={counts['incorrect_reported']} grew past the "
+        f"pinned baseline {baseline['incorrect_reported']} -- the export now "
+        "reports more reviewed-wrong facts."
     )

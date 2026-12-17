@@ -19,6 +19,7 @@ from .graph import (
     MAX_DISTINCT_SPOUSES,
     MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS,
     PersonGraph,
+    _birth_death_lifespan_allows,
     _describe_conflict,
     _symmetric_endpoint_order,
     build_parent_statement,
@@ -48,6 +49,7 @@ from .normalization import (
     PersonKey,
     VariantTable,
     load_variant_table,
+    normalize_display_casing,
     normalize_name,
     normalize_place,
     person_identity_key,
@@ -386,6 +388,10 @@ def _complete_register_parent_pairs(
     graph: PersonGraph,
     variant_table: VariantTable,
     logger: logging.Logger,
+    *,
+    residual_same_statement_merge: bool = True,
+    day_level_birth_tolerance: bool = True,
+    same_content_duplicate_merge: bool = True,
 ) -> int:
     """Post-crawl: record the OTHER parent of a register row, when the row
     states one and the graph already corroborates the couple.
@@ -413,6 +419,19 @@ def _complete_register_parent_pairs(
     one), an already-recorded edge, and an edge the ordinary
     sanity/structural gates reject all leave the graph unchanged; a rejected
     edge keeps both people with an INV-03 note, like every other edge.
+
+    M094/S02 T03: the completion can be the missing half of an identity
+    question rather than only a family question. A death-register child
+    identity whose mother cell was withheld as the grandmother states the
+    father cell alone, so the consistency pass's duplicate predicate refuses
+    the birth-only identity beside it (one side is missing a parent cell) --
+    and the completion then records exactly that cell from the family's own
+    recorded mother. The pair is evidence-equal only now, i.e. after the
+    consistency pass has returned, so this function re-asks the same
+    conservative duplicate predicate over exactly the completed children
+    (``PersonGraph.merge_duplicate_identities_for``). Without it the infant
+    exports twice: the birth-only node plus the birth+death node the fold
+    could not consume.
 
     Returns the number of edges recorded."""
     additions: list[Relationship] = []
@@ -477,6 +496,21 @@ def _complete_register_parent_pairs(
             "[register-parent-pair] completed=%s child=%s",
             rel.person_a, rel.person_b,
         )
+    if additions:
+        merged = graph.merge_duplicate_identities_for(
+            variant_table,
+            {rel.person_b for rel in additions},
+            logger,
+            residual_same_statement_merge=residual_same_statement_merge,
+            day_level_birth_tolerance=day_level_birth_tolerance,
+            same_content_duplicate_merge=same_content_duplicate_merge,
+        )
+        if merged:
+            logger.info(
+                "Register parent-pair completion merged %d duplicate "
+                "identity(ies) (see [family-consistency] ledger).",
+                len(merged),
+            )
     return len(additions)
 
 
@@ -2363,6 +2397,167 @@ def _fact_source_names_another_person(
     return []
 
 
+# Death-row attribution guard vocabulary (M094/S01 T02). DEBUG ledger
+# only, never exported: the ledger says which two ids the engine chose and
+# why, never a name, place or document text (INV-05's review discipline).
+DEATH_ACTION_ROUTE = "route-death"
+DEATH_ACTION_WITHHOLD = "withhold-death"
+DEATH_ACTION_KEEP = "keep-death"
+DEATH_REASON_ROUTE = "origin-matches-other-identity"
+DEATH_REASON_NO_CORROBORATION = "no-corroboration"
+DEATH_REASON_SAME_YEAR_INFANT_FOLD = "same-year-infant-fold"
+
+
+def _same_year_infant_fold_partner(
+    person: Person,
+    death_year: str | None,
+    corroborating: "list[Person]",
+) -> Person | None:
+    """The same-named identity the post-crawl birth/death fold can pair
+    with this death row, or None (M094/S02 T02).
+
+    A dated death row that SEVERAL same-named identities corroborate is
+    ambiguous for name attribution, and withholding it is right for the
+    adult classes (the elder/son pair, the 1973 Portland row). It is wrong
+    for the same-named infant siblings of one couple: the death register's
+    origin column names the same village every infant of the family was
+    born in, so both births corroborate the row, while the record itself
+    says which infant died -- the one born in that calendar year, on or
+    before the stated death at day resolution. That is exactly the
+    arithmetic ``PersonGraph._link_child_birth_death_records`` folds by, so
+    withholding the row here would delete the only statement of the death
+    before the fold can pair it (the measured vanished-Johann shape).
+
+    Deliberately narrow, and in the fold's own vocabulary only (INV-02: no
+    similarity, no tolerance): the resolved identity must state no birth
+    data of its own (it is the b-less death identity the fold consumes), the
+    death must parse, and the candidate must state a birth year, no death,
+    the SAME calendar year, and a birth not after the death at day
+    resolution. Any other shape -- a birth in another year, an identity that
+    already states a death, an unparseable date -- returns None and keeps
+    the strict ``no-corroboration`` withhold exactly as before.
+    """
+    if person.birth_year or person.birth_place:
+        return None
+    death = sanity.parse_date(death_year)
+    if death is None:
+        return None
+    for candidate in corroborating:
+        if candidate.death_year or not candidate.birth_year:
+            continue
+        birth = sanity.parse_date(candidate.birth_year)
+        if birth is None or birth.year != death.year:
+            continue
+        if birth.approx_day_number() > death.approx_day_number():
+            continue
+        return candidate
+    return None
+
+
+def _origin_corroborated_fold_partner(
+    graph: PersonGraph,
+    person: Person,
+    given: str,
+    surname: str,
+    variant_table: VariantTable,
+    death_year: str | None,
+    origin_place: str | None,
+) -> Person | None:
+    """The same-named birth identity a b-less death identity's stated origin
+    corroborates inside the fold's own lifespan window, or None (M094/S04).
+
+    ``_same_year_infant_fold_partner`` keeps a death only when its own
+    calendar year names one sibling. The measured cross-year infant (born
+    late one year, died the next) has no same-year partner, so the S01 guard
+    withheld that death to nothing even though the register's ORIGIN column
+    corroborates the birth identity. This arm keeps that death too, on the
+    b-less identity the fold consumes, using the same positive,
+    equality-only origin channel S01 already trusts (INV-02: no similarity,
+    no tolerance) plus the fold's own ``_birth_death_lifespan_allows``
+    window -- never a new arithmetic rule.
+
+    A unique same-calendar-year candidate wins outright (the two-Johann
+    shape); with no same-year candidate exactly ONE in-window identity whose
+    recorded birth place equals the row's origin is required. Two candidates
+    keep the strict ``no-corroboration`` withhold exactly as before, and a
+    resolved identity that already states birth data is never the b-less
+    death identity this arm is for."""
+    if person.birth_year or person.birth_place:
+        return None
+    death = sanity.parse_date(death_year)
+    if death is None or not origin_place:
+        return None
+    normalized_origin = normalize_place(origin_place)
+    if not normalized_origin:
+        return None
+    candidates: list[Person] = []
+    same_year: list[Person] = []
+    for candidate in graph.existing_identities(given, surname, variant_table):
+        if (
+            candidate.id == person.id
+            or candidate.death_year
+            or not candidate.birth_year
+            or not candidate.birth_place
+        ):
+            continue
+        if normalize_place(candidate.birth_place) != normalized_origin:
+            continue
+        birth = sanity.parse_date(candidate.birth_year)
+        if birth is None or not _birth_death_lifespan_allows(birth, death):
+            continue
+        candidates.append(candidate)
+        if birth.year == death.year:
+            same_year.append(candidate)
+    if len(same_year) == 1:
+        return same_year[0]
+    if same_year:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
+
+
+def _document_parent_cell_names(
+    extraction, variant_table: VariantTable,
+) -> dict[tuple[str, str, str | None], tuple[tuple[str, str], ...]]:
+    """Map each child identity a document's parent-child facts name to the
+    parent-cell names that same row states (M094/S01 T02).
+
+    The death-row corroboration predicate's third channel is the record's
+    own parentage: a death row whose ``Father``/``Mother`` cells name a
+    person already recorded as this identity's parent corroborates the
+    attribution. The register parser emits one ``ParentChildFact`` per row,
+    carrying the child side's identity suffix, so the crawl can answer
+    "what parents does THIS row state?" without re-parsing: the key is the
+    child's canonical identity plus its extraction suffix (the same value
+    the row's own ``PersonFact`` carries), which keeps two same-named rows of
+    one document with different parent cells apart. Names are kept as
+    written; the predicate does the ``person_identity_key`` comparison.
+    """
+    names: dict[tuple[str, str, str | None], set[tuple[str, str]]] = {}
+    for pcf in getattr(extraction, "parent_child_facts", ()):
+        child_given, child_surname = (
+            pcf.child_explicit_parts or split_full_name(pcf.child_name)
+        )
+        parent_given, parent_surname = (
+            pcf.parent_explicit_parts or split_full_name(pcf.parent_name)
+        )
+        if not (child_given and child_surname and parent_given and parent_surname):
+            continue
+        child_key = person_identity_key(
+            normalize_display_casing(child_given),
+            normalize_display_casing(child_surname),
+            variant_table,
+        )
+        if not child_key.is_matchable:
+            continue
+        names.setdefault(
+            (child_key.given, child_key.surname, pcf.child_identity_suffix),
+            set(),
+        ).add((parent_given, parent_surname))
+    return {key: tuple(sorted(value)) for key, value in names.items()}
+
+
 # Accepted-candidate application (M055/S05/T02). The non-Bessarabian
 # relationship parsers emit ``CandidateFact`` rows behind the review gate
 # (``candidate_facts.CandidateStore``); a reviewer accepts or rejects one in
@@ -3276,6 +3471,9 @@ def process_search_hit(
     # (see the family-evidence route in the facts loop below), so this costs
     # one grouping pass per document visit, never a name or year sweep.
     stated_family_blocks = _row_stated_family_blocks(extraction.parent_child_facts)
+    # M094/S01 T02: the parent cells each child identity's row states, for
+    # the death-row corroboration predicate's structural channel.
+    stated_parent_cells = _document_parent_cell_names(extraction, variant_table)
 
     for pf in extraction.person_facts:
         if pf.explicit_parts is not None:
@@ -3513,6 +3711,22 @@ def process_search_hit(
                     "subject=%s spouse=%s field=fact",
                     person.id, recorded_spouse.id,
                 )
+        # M094/S01 T02 (R165): a dated death row names only the deceased, so
+        # the identity it lands on must corroborate it before the death is
+        # merged. Capture the same-named identities that exist BEFORE this
+        # fact resolves: a fact that mints the identity is its only statement
+        # (the M032 death-only split), so it needs no corroboration, while a
+        # fact landing on an ALREADY recorded identity is exactly the
+        # name-only attribution this guard exists for. Rare path: only a
+        # death-stating fact pays the identity-index scan.
+        preexisting_same_name_ids: set[str] = set()
+        if pf.death_year or pf.death_place:
+            preexisting_same_name_ids = {
+                candidate.id
+                for candidate in graph.existing_identities(
+                    fact_given, fact_surname, variant_table,
+                )
+            }
         fact_person = graph.get_or_create_person(
             fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
             identity_anchor=pf.identity_anchor,
@@ -3609,6 +3823,147 @@ def process_search_hit(
                 ],
             )
             continue
+        # M094/S01 T02 (R165): death-row attribution guard. A dated death row
+        # that names only the deceased (the columnar death register, or a
+        # GEDLIST death line) cannot choose between two same-named identities
+        # by name. Measured shape: the b.1809 father's 28 Dec 1864 death row
+        # (event place "Neu Arcis", stated origin "Poland") merged onto his
+        # b.1844 Neu Arcis son, and a 1973 Portland death line merged onto the
+        # same node. The death may therefore only attach where a separate
+        # statement corroborates the identity -- the row's origin column, its
+        # own stated birth data, or its parent cells (the predicate owns the
+        # three comparisons, INV-02 equality-only).
+        #
+        # The guard only fires for a fact landing on an identity that already
+        # existed AND only when more than one same-named identity exists: a
+        # single identity is not an ambiguity, so a death record naming only
+        # that person attaches to it exactly as before (withholding there
+        # would lose every ordinary single-identity death). A fact that mints
+        # its own identity is that identity's only statement (the M032
+        # death-only split / R099 death-event split keep working, so nothing
+        # is dropped). A fact that states its own birth data beside the death
+        # is self-identifying in the same way whenever the identity states
+        # none of it yet -- the row is then the first statement about the
+        # person name + data already resolved to, and its death rides on the
+        # same record.
+        death_target = fact_person
+        death_withheld = False
+        if (
+            (pf.death_year or pf.death_place)
+            and pf.bare_death_row
+            and fact_person.id in preexisting_same_name_ids
+            and len(preexisting_same_name_ids) > 1
+        ):
+            fact_key = person_identity_key(
+                normalize_display_casing(fact_given),
+                normalize_display_casing(fact_surname),
+                variant_table,
+            )
+            parent_cell_names = (
+                stated_parent_cells.get(
+                    (fact_key.given, fact_key.surname, pf.identity_suffix), (),
+                )
+                if fact_key.is_matchable else ()
+            )
+
+            def _corroborates(person_id: str) -> bool:
+                return graph.death_row_corroborates_identity(
+                    person_id,
+                    origin_place=pf.origin_birth_place,
+                    stated_birth_year=pf.birth_year,
+                    stated_birth_place=pf.birth_place,
+                    parent_cell_names=parent_cell_names,
+                    variant_table=variant_table,
+                )
+
+            corroborated = False
+            if fact_person.birth_year or fact_person.birth_place:
+                corroborated = _corroborates(fact_person.id)
+            elif pf.birth_year or pf.birth_place:
+                # First statement of this identity's birth data; the record
+                # itself is the corroboration (see the comment above).
+                corroborated = True
+            else:
+                # M094 review (required change 2): a pre-existing b-less
+                # landing identity receiving a data-less death fact must
+                # still consult the predicate. On a second read of the same
+                # register (re-run/replay seams) the identity's recorded
+                # parents/death already corroborate the row; skipping this
+                # check routed the death onto a DIFFERENT same-named person
+                # (leaving both carrying the identical death) or persisted a
+                # false withhold note on an identity whose death is recorded.
+                corroborated = _corroborates(fact_person.id)
+            if not corroborated:
+                corroborating = [
+                    candidate
+                    for candidate in graph.existing_identities(
+                        fact_given, fact_surname, variant_table,
+                    )
+                    if candidate.id != fact_person.id and _corroborates(candidate.id)
+                ]
+                if len(corroborating) == 1:
+                    # Exactly one other same-named identity is corroborated by
+                    # this row: the death belongs to that person, not to the
+                    # identity name-resolution defaulted to. One name-free
+                    # ledger line (ids and reason code only, INV-05).
+                    death_target = corroborating[0]
+                    logger.debug(
+                        "[death-attribution] action=%s reason=%s person=%s target=%s",
+                        DEATH_ACTION_ROUTE, DEATH_REASON_ROUTE,
+                        fact_person.id, death_target.id,
+                    )
+                else:
+                    # No identity corroborates the row (the 1973 Portland
+                    # class) or more than one does (ambiguous): the death
+                    # stays unattributed. The person nodes stay with an
+                    # INV-03 note; the death fields are never merged onto a
+                    # name match.
+                    #
+                    # M094/S02 T02: unless the row is a same-named infant's
+                    # death in the calendar year of one of the identities it
+                    # corroborates. That is not an ambiguity the name cannot
+                    # resolve; it is exactly the pairing the post-crawl
+                    # birth/death fold makes by date, so the death is kept on
+                    # the identity it resolved to (the b-less death identity
+                    # ``_link_child_birth_death_records`` consumes) instead of
+                    # being withheld to nothing -- the vanished-Johann shape.
+                    #
+                    # Crawl-order caveat: when the corroborated identity has
+                    # not been minted yet at attribution time, this withholding
+                    # cannot route; the post-crawl
+                    # ``_reassign_impossible_death_events`` (which consults the
+                    # death's origin once recorded) is the order-independent
+                    # backstop for the same shape.
+                    fold_partner = _same_year_infant_fold_partner(
+                        fact_person, pf.death_year, corroborating,
+                    )
+                    if fold_partner is None:
+                        # M094/S04: the cross-year infant (born one year,
+                        # died the next) has no same-year partner; the
+                        # register's origin column is still the positive
+                        # statement that pairs it with the same-named birth
+                        # identity inside the fold's window.
+                        fold_partner = _origin_corroborated_fold_partner(
+                            graph, fact_person, fact_given, fact_surname,
+                            variant_table, pf.death_year, pf.origin_birth_place,
+                        )
+                    if fold_partner is not None:
+                        death_target = fact_person
+                        logger.debug(
+                            "[death-attribution] action=%s reason=%s "
+                            "person=%s target=%s",
+                            DEATH_ACTION_KEEP,
+                            DEATH_REASON_SAME_YEAR_INFANT_FOLD,
+                            fact_person.id, fold_partner.id,
+                        )
+                    else:
+                        death_withheld = True
+                        death_target = fact_person
+                        logger.debug(
+                            "[death-attribution] action=%s reason=%s person=%s",
+                            DEATH_ACTION_WITHHOLD, DEATH_REASON_NO_CORROBORATION,
+                            fact_person.id,
+                        )
         # M060/S03 (T02): remember what the document's own subject row
         # resolved to (identity machinery above: same-sheet suffix,
         # exact-suffix rejoin, degenerate same-name rule). Recorded after the
@@ -3645,8 +4000,8 @@ def process_search_hit(
             fact_person.id,
             birth_year=pf.birth_year,
             birth_place=pf.birth_place,
-            death_year=pf.death_year,
-            death_place=pf.death_place,
+            death_year=(pf.death_year if death_target is fact_person and not death_withheld else None),
+            death_place=(pf.death_place if death_target is fact_person and not death_withheld else None),
             sex=pf.sex,
             # M045/S01: a war-death remark states how the person died
             # without stating a dated death. ``death_context`` carries the
@@ -3657,8 +4012,24 @@ def process_search_hit(
             # comes from merge_person_attrs' existing non-date scalar
             # path (a later differing context is silently ignored), with
             # provenance recorded through fact_sources.
-            death_context=pf.death_context,
-            death_kind=(pf.death_context.kind if pf.death_context else None),
+            death_context=(pf.death_context if death_target is fact_person and not death_withheld else None),
+            death_kind=(
+                pf.death_context.kind
+                if pf.death_context is not None
+                and death_target is fact_person
+                and not death_withheld
+                else None
+            ),
+            # M094/S01 T03: the register's stated origin rides beside the
+            # death it corroborates (a plain Person field, no statement),
+            # so the post-crawl order-independent backstop can compare the
+            # DEATH'S origin against a parent's birth place. Only recorded
+            # when the death actually merged onto this identity here.
+            death_origin_place=(
+                pf.origin_birth_place
+                if death_target is fact_person and not death_withheld
+                else None
+            ),
             # M062/S01: a children-row migration remark ("to Canada" /
             # "nach Caucasus") is where the person went, not a birthplace,
             # so it arrives as its own statement-backed field -- the row's
@@ -3671,6 +4042,51 @@ def process_search_hit(
             emigration_year=pf.emigration_year,
             fact_sources=fact_sources or None,
         )
+        if death_target is not fact_person or death_withheld:
+            # M094/S01 T02: the death did not land on the name-resolved
+            # identity. Either it was routed onto the one same-named identity
+            # the row corroborates (whose own birth origin/data/parentage is
+            # the positive statement that the death is theirs), or it was
+            # withheld from every identity because nothing corroborates the
+            # name match. Both notes are name-free: ids, field names, the
+            # pattern and the source URL only (INV-05).
+            death_field_names = [
+                name for name in ("death_year", "death_place", "death_context")
+                if getattr(pf, name, None) is not None
+            ]
+            if death_withheld:
+                graph.merge_person_attrs(
+                    fact_person.id,
+                    notes=[
+                        f"Withheld {', '.join(death_field_names)} from this person: "
+                        "the death record's origin, stated birth data and parent "
+                        "cells do not corroborate this same-named identity "
+                        f"(pattern person_fact, source {pf.document_url})"
+                    ],
+                )
+            else:
+                routed_sources = {
+                    field_name: source
+                    for field_name, source in fact_sources.items()
+                    if field_name in ("death_year", "death_place", "death_context")
+                }
+                graph.merge_person_attrs(
+                    death_target.id,
+                    death_year=pf.death_year,
+                    death_place=pf.death_place,
+                    death_context=pf.death_context,
+                    death_kind=(
+                        pf.death_context.kind if pf.death_context is not None else None
+                    ),
+                    death_origin_place=pf.origin_birth_place,
+                    fact_sources=routed_sources or None,
+                    notes=[
+                        "Death attributed from a same-named identity: the death "
+                        "record's stated origin, birth data or parent cells "
+                        "corroborate this identity "
+                        f"(pattern person_fact, source {pf.document_url})"
+                    ],
+                )
         if pf.death_context is not None:
             logger.info(
                 "[depth %d] War-death remark recognized on %s from %s: %s in %s%s.",
@@ -7528,9 +7944,16 @@ def run_crawl(
     # one family as a childless couple FAM beside a single-parent FAM. It
     # runs here, after every graph-mutating pass and before the kinship
     # classification and exports: adding the edge during the walk would
-    # change lineage and therefore WHICH people the crawl searches.
+    # change lineage and therefore WHICH people the crawl searches. The
+    # completion itself re-asks the duplicate predicate over the children it
+    # just completed (M094/S02: the death-register child identity states the
+    # father alone until this edge lands, so the birth-only identity beside it
+    # only becomes evidence-equal now), honouring the same field rollbacks.
     completed_parent_pairs = _complete_register_parent_pairs(
         graph, variant_table, logger,
+        residual_same_statement_merge=config.residual_same_statement_merge,
+        day_level_birth_tolerance=config.day_level_birth_tolerance,
+        same_content_duplicate_merge=config.same_content_duplicate_merge,
     )
     if completed_parent_pairs:
         logger.info(
