@@ -460,19 +460,30 @@ def test_run_crawl_builds_the_graph_with_the_configured_route_flag(monkeypatch, 
 
     # Every field rollback the graph owns must travel with it: a config field
     # nothing reads is worse than no flag at all (M060/S03, M064/S03,
-    # M068/S02, M069/S01, M069/S02).
+    # M068/S02, M069/S01, M069/S02, M097/S01, M097/S02, M097/S03, M097/S04,
+    # M097/S05).
     assert seen == {
         "exact_suffix_identity_route": False,
         "source_less_mint_guard": False,
         "parent_statement_identity_guard": False,
         "agreeing_suffix_rejoin": True,
         "spouse_generation_conflict_guard": True,
+        "ambiguous_parent_spouse_guard": True,
+        "cross_row_family_guard": True,
+        "atomic_row_attribution": True,
+        "register_variant_dedup": True,
+        "impossible_fact_withholding": True,
     }
     assert graph.exact_suffix_identity_route is False
     assert graph.source_less_mint_guard is False
     assert graph.parent_statement_identity_guard is False
     assert graph.agreeing_suffix_rejoin is True
     assert graph.spouse_generation_conflict_guard is True
+    assert graph.ambiguous_parent_spouse_guard is True
+    assert graph.cross_row_family_guard is True
+    assert graph.atomic_row_attribution is True
+    assert graph.register_variant_dedup is True
+    assert graph.impossible_fact_withholding is True
 
 
 # ---------------------------------------------------------------------------

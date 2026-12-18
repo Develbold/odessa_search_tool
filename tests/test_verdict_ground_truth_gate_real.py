@@ -370,7 +370,14 @@ def test_real_corpus_gate_pins_floor_and_baseline(tmp_path):
     # must not grow past the pinned baseline. The 2026-12-16 M094 raise moved
     # ``incorrect_reported`` 1 -> 20 un-accounted, so it is pinned as a
     # CEILING (M094 review required change 5): a growth is a regression, not
-    # a silent drift the attribution changes could have caused.
+    # a silent drift the attribution changes could have caused. It was
+    # re-pinned 21 -> 22 on 2026-12-18 only after the 2026-12-17 pinning tree
+    # itself (a7831dc) measured 22 against the operator corpus: the reviewed
+    # sidecar was rewritten after that pin, all 22 are relationship edges (13
+    # parent-child, 9 sibling), and no engine regression is implied (M097/S01
+    # measured identically with and without its guard). A future growth is
+    # still red, and the gate's name-free ``incorrects`` list keeps it
+    # auditable.
     assert counts["incorrect_reported"] <= baseline["incorrect_reported"], (
         "verdict-ground-truth gate regressed: "
         f"incorrect_reported={counts['incorrect_reported']} grew past the "

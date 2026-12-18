@@ -14,7 +14,9 @@ from pathlib import Path
 from . import presence, sanity
 from .candidate_facts import CandidateStore
 from .config import CrawlConfig
-from .extraction import MarriageFact, extract_relatives, split_full_name
+from .extraction import (
+    MarriageFact, ParentChildFact, extract_relatives, split_full_name,
+)
 from .graph import (
     MAX_DISTINCT_SPOUSES,
     MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS,
@@ -97,6 +99,25 @@ MOTHER_WITHHOLD_GRANDMOTHER = "grandmother-as-mother"
 MOTHER_WITHHOLD_IMPOSSIBLE = "mother-cell-childbearing-impossible"
 MOTHER_WITHHOLD_UNRECONCILED = "mother-cell-unreconciled"
 
+# M097/S01 (R188): the ambiguous parent-spouse withhold vocabulary. A parent
+# or spouse cell that states no birth data of its own resolves to a recorded
+# identity by shared name alone; when the row's own stated child data
+# contradicts that identity's recorded birth/death data, the cell names some
+# other person. One name-free ledger line per withheld edge carries this
+# reason code plus the two person ids (INV-05: never a name, place or
+# document text).
+PARENT_SPOUSE_WITHHOLD_CONTRADICTED = "name-only-cell-contradicted-by-row"
+
+# M097/S03 (R190): the atomic per-row fact attribution vocabulary. When
+# several same-named rows resolve onto one identity, a parent-child row that
+# states NO birth data for the child while the identity is dated by a
+# DIFFERENT row cannot prove its parents belong to the same person -- and a
+# name-only parent cell can only resolve to a same-named stranger or mint a
+# fresh one. The row's parent edge is therefore refused. One name-free DEBUG
+# ledger line per refused edge carries this reason code plus the two person
+# ids (INV-05: never a name, place or document text).
+ATOMIC_ROW_WITHHOLD_MIXED_ROW = "birth-date-and-parents-from-different-rows"
+
 # Second-family vocabulary (M060/S04 T02). A register row can name a couple
 # the recorded father's own surname covers but his recorded wife's does not
 # (the mother cell writes the married name: ``Quirlbach, Dorothea`` beside a
@@ -137,6 +158,53 @@ def _fact_carries_no_source_document(document_url: str | None) -> bool:
     that data, in another block, and its routing/minting behaviour is the
     reviewed M010 contract (``tests/test_record_context_identity.py``)."""
     return not document_url
+
+
+def _stated_parent_pair_parts(
+    pcf: ParentChildFact,
+) -> tuple[tuple[str, str], ...]:
+    """The two parent cells ONE register row states, as name parts
+    (M097/S04, R191).
+
+    A register row names the child's father and mother in independent cells;
+    each emitted ``ParentChildFact`` carries its own side as ``parent_name``
+    and the opposite cell as ``co_parent_name``, so both facts of one row
+    yield the same pair however the cells are ordered. That symmetry is the
+    whole point: the parent-pair+birth key the two volumes of one register
+    share is built from these parts, and both sides of the row must build the
+    identical key (exactly the reason M091/S03 made the parent STATEMENT pair
+    symmetric for the parent-conflict split).
+
+    A partially-named cell contributes nothing -- the key needs two full
+    names, and half a name is absence of evidence, never a pair (INV-02).
+    """
+    parts: list[tuple[str, str]] = []
+    for cell in (pcf.parent_name, pcf.co_parent_name):
+        if not cell:
+            continue
+        given, surname = split_full_name(cell)
+        if given and surname:
+            parts.append((given, surname))
+    return tuple(parts)
+
+
+def _document_child_parent_pair(
+    names: set[tuple[str, str]] | None,
+) -> tuple[tuple[str, str], ...]:
+    """The document's stated parent pair for one child name, or ``()``.
+    (M097/S04, R191)
+
+    ``names`` is the deduped set of parent name parts this document states
+    for the child name (see ``process_search_hit``'s
+    ``document_child_parent_names``). Exactly two distinct parents is the
+    record's couple and becomes the register-variant key's parent pair;
+    zero, or more than two (several same-named children of different
+    couples in one document), is not a pair, so the mention keeps the
+    historic identity routing -- absence and ambiguity never merge
+    anything (INV-02)."""
+    if not names or len(names) != 2:
+        return ()
+    return tuple(name for name in names if name is not None)
 
 
 def _candidate_identity_birth_data(
@@ -1275,6 +1343,17 @@ def _register_mother_cell_resolution(
     partners = _recorded_couple_partners(graph, father.id)
     for partner in partners:
         if _person_identity_key(partner, variant_table) == mother_key:
+            # M097/S01 (R188): the couple's own name key is still a NAME-ONLY
+            # resolution for this cell (the cell states no birth data of its
+            # own). When the row's stated child birth year contradicts the
+            # recorded wife's birth/death data, the cell names someone else;
+            # withhold the reading with the wife as the note's anchor instead
+            # of handing her the child.
+            contradiction = _ambiguous_parent_cell_contradiction(
+                graph, partner, False, child_birth_year,
+            )
+            if contradiction is not None:
+                return partner, MOTHER_WITHHOLD_IMPOSSIBLE, contradiction
             return partner, None, None
 
     for parent_id in graph.parents_of(father.id):
@@ -1307,7 +1386,6 @@ def _register_mother_cell_resolution(
                 "the stated mother's recorded data makes this child impossible: "
                 f"{violation.reason}"
             )
-
     if mother_key in corroborated_mothers or not partners:
         return (
             _resolve_named_person(
@@ -1778,6 +1856,109 @@ def _rekey_marriage_pair(
     fact = marriage_by_pair.pop(old_key, None)
     if fact is not None:
         marriage_by_pair[new_key] = fact
+
+
+def _ambiguous_parent_cell_contradiction(
+    graph: PersonGraph,
+    parent: Person,
+    cell_states_own_birth_data: bool,
+    row_child_birth_year: str | None,
+) -> str | None:
+    """The R188 reason a name-only parent/spouse cell's resolved identity
+    must not link to this row, or None (M097/S01).
+
+    A parent or spouse cell that states NO birth data of its own can only be
+    resolved to an already-recorded identity by the shared name key
+    (INV-02, never edit distance). When the ROW's own stated content -- the
+    child's birth year -- contradicts that identity's recorded birth/death
+    data by the ordinary ``sanity.check_parent_child_birth_data`` arithmetic,
+    the cell names some other person: it must not record the parent-child
+    edge or the spouse edge the same row would otherwise put between the two
+    cells. INV-03 shape: both Person nodes stay and the caller writes a
+    reviewable note; this predicate is a pure read and mints nothing.
+
+    Deliberately narrow, absence of evidence is not a contradiction: a cell
+    that states its own birth data is a data-backed resolution (the ordinary
+    gates own it), and a row that states no child birth year has nothing to
+    contradict. The guard's field rollback
+    (``graph.ambiguous_parent_spouse_guard``) makes the predicate always
+    return None, restoring the pre-M097 linking exactly."""
+    if not graph.ambiguous_parent_spouse_guard:
+        return None
+    if cell_states_own_birth_data or row_child_birth_year is None:
+        return None
+    violation = sanity.check_parent_child_birth_data(parent, row_child_birth_year)
+    if violation is None:
+        return None
+    return (
+        f"the row names {parent.display_name()} only by shared name and states no "
+        f"birth data for that cell, so the row's own child data (b. "
+        f"{row_child_birth_year}) contradicts that identity's recorded data: "
+        f"{violation.reason}"
+    )
+
+
+def _mixed_row_fact_attribution(
+    graph: PersonGraph,
+    pcf: ParentChildFact,
+    child: Person,
+) -> str | None:
+    """The R190 reason this row's parents cannot be attributed to ``child``,
+    or None (M097/S03).
+
+    Fact attribution is atomic per row: when several same-named rows resolve
+    onto one identity, a row may supply parent identities only when that same
+    row also states the child's own birth data, or when no OTHER row dated the
+    identity at all. Otherwise the identity's birth date comes from one row
+    while this row would supply its parents -- the mixed-attribution shape the
+    demo forbids. A parent cell that states no birth data of its own then
+    cannot choose the right same-named parent: it resolves to a stranger, or
+    mints a fresh placeholder. The caller refuses the edge and writes the
+    INV-03 note; the child keeps the date it was given.
+
+    Deliberately narrow, absence of evidence is never a refusal: a row that
+    states the child's own birth data is atomic by itself (the ordinary gates
+    own it); a data-backed parent cell is the corroborated path, never a
+    bare-name guess; an identity no row dated (no birth provenance) has no
+    date to mix; and a row carrying no comparable row text is an honest gap.
+    The guard's field rollback (``graph.atomic_row_attribution``) makes the
+    predicate always return None, restoring the pre-M097 linking exactly."""
+    if not graph.atomic_row_attribution:
+        return None
+    if pcf.child_birth_year or pcf.child_birth_place:
+        # The row states the child's own birth data: the date and the
+        # parents both come from this row, so the attribution is atomic.
+        return None
+    if pcf.parent_birth_year or pcf.parent_birth_place:
+        # A parent cell with its own birth data is the ordinary,
+        # corroborated resolution -- never a bare-name guess.
+        return None
+    # Which row supplied the child identity's recorded birth data? The
+    # winning-value citation is the same FactSource the export cites; a
+    # source-less or text-less citation is an honest gap, never evidence of
+    # a different row.
+    source = (
+        child.fact_provenance.get("birth_year")
+        or child.fact_provenance.get("birth_place")
+    )
+    if source is None or not source.document_url or not source.evidence_text:
+        return None
+    row_text = pcf.child_evidence_text or pcf.evidence_snippet
+    if not row_text:
+        return None
+    if (
+        source.document_url == pcf.document_url
+        and " ".join(source.evidence_text.split())
+        == " ".join(row_text.split())
+    ):
+        # This very row stated the date: nothing is mixed.
+        return None
+    return (
+        f"the child {child.display_name()} is dated by a different row "
+        f"({source.document_url}), and this row states no birth data for the "
+        "child and names the parent only by name, so the birth date and the "
+        "parent identities cannot come from one row"
+    )
 
 
 def _register_parent_couple_violation(
@@ -3415,6 +3596,17 @@ def process_search_hit(
     children_parents: dict[
         tuple[str, str], list[tuple[str, str, str | None, str | None, str | None, str | None]]
     ] = {}
+    # M097/S04 (R191): the parent names this document states for each child
+    # name, deduped -- the row-scoped pair the register-variant identity key
+    # reads when the CHILD'S OWN mention (a PersonFact) is minted. Built from
+    # both cells of every parent-child fact, so the father-side and
+    # mother-side facts of one row contribute the same two names (see
+    # ``_stated_parent_pair_parts``). Looked up only for a child name this
+    # document states exactly two parents for; zero or several names for one
+    # child name is not a pair and keeps the historic routing (INV-02).
+    document_child_parent_names: dict[
+        tuple[str, str], set[tuple[str, str]]
+    ] = {}
     parents_with_children: set[tuple[str, str]] = set()
     for pcf in extraction.parent_child_facts:
         c_given, c_surname = (
@@ -3423,6 +3615,10 @@ def process_search_hit(
         p_given, p_surname = (
             pcf.parent_explicit_parts or split_full_name(pcf.parent_name)
         )
+        if c_given and c_surname:
+            document_child_parent_names.setdefault(
+                (c_given, c_surname), set(),
+            ).update(_stated_parent_pair_parts(pcf))
         if c_given and c_surname and p_given and p_surname:
             parents_with_children.add((p_given, p_surname))
             # D074: the parent side's identity resolution reads its own row
@@ -3727,8 +3923,16 @@ def process_search_hit(
                     fact_given, fact_surname, variant_table,
                 )
             }
-        fact_person = graph.get_or_create_person(
-            fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
+        fact_person = graph.get_or_create_register_child(
+            fact_given, fact_surname, variant_table, depth + 1,
+            identity_suffix=identity_suffix,
+            birth_date=pf.birth_year,
+            birth_place=pf.birth_place,
+            parent_pair=(
+                tuple(_document_child_parent_pair(
+                    document_child_parent_names.get((fact_given, fact_surname)),
+                ))
+            ),
             identity_anchor=pf.identity_anchor,
         )
         # M060/S02 provenance guard: a fact may only describe the person its
@@ -4308,6 +4512,13 @@ def process_search_hit(
     # unrelated fact (the grandparent rows) cannot key the child's
     # distinct-from suffix to two different parent ids.
     resolved_parent_pairs: dict[tuple, dict[str, Person]] = {}
+    # M097/S01 (R188): the parent/spouse pairs this row proves are NOT its
+    # child's couple. The parent-child half is rejected by the ordinary
+    # sanity gate below; this map carries the reason to the relatives loop so
+    # the SAME row's spouse candidate cannot marry the two name-only cells.
+    # Keyed by the two resolved person ids, so no name is compared here
+    # (INV-02).
+    withheld_parent_spouse_pairs: dict[frozenset[str], str] = {}
     for pcf in extraction.parent_child_facts:
         # A partially-named side (exactly one usable name part) carries its
         # explicit parts from extraction; the display name alone loses the
@@ -4766,9 +4977,12 @@ def process_search_hit(
                 graph, recorded_child_spouse,
             )
         else:
-            child_person = graph.get_or_create_person(
+            child_person = graph.get_or_create_register_child(
                 child_given, child_surname, variant_table, depth + 1,
                 identity_suffix=child_identity_suffix,
+                birth_date=pcf.child_birth_year,
+                birth_place=pcf.child_birth_place,
+                parent_pair=_stated_parent_pair_parts(pcf),
                 identity_anchor=pcf.child_identity_anchor,
             )
         # M061/S03: the positive counterpart of the withhold ledger below --
@@ -4986,6 +5200,44 @@ def process_search_hit(
             )
 
         violation = sanity.check_parent_child(parent_person, child_person)
+        # M097/S01 (R188): the row's OWN stated child birth year is evidence
+        # even when the identity the name-only cell resolved to does not end
+        # up carrying that year on the child node (a differing incumbent
+        # year, or a child node minted without it). A parent cell that states
+        # no birth data of its own and whose row contradicts the resolved
+        # identity is exactly the ambiguous shape this slice withholds; the
+        # ordinary gate above owns every data-backed resolution untouched.
+        parent_cell_states_own_birth_data = bool(
+            pcf.parent_birth_year
+            or pcf.parent_birth_place
+            or pcf.parent_context_birth_year
+            or pcf.parent_context_birth_place
+        )
+        if violation is None:
+            ambiguous_cell_reason = _ambiguous_parent_cell_contradiction(
+                graph, parent_person, parent_cell_states_own_birth_data,
+                pcf.child_birth_year,
+            )
+            if ambiguous_cell_reason is not None:
+                violation = sanity.SanityViolation(ambiguous_cell_reason)
+        # M097/S03 (R190): atomic per-row fact attribution. When the child
+        # identity is dated by a DIFFERENT row and this row states no birth
+        # data for the child (and names the parent only by name), the row
+        # cannot prove its parents belong to the person that date describes.
+        # Refuse the edge -- the child keeps its date and the INV-03 note,
+        # both Person nodes stay (INV-03). One name-free ledger line records
+        # the decision.
+        if violation is None:
+            mixed_row_reason = _mixed_row_fact_attribution(
+                graph, pcf, child_person,
+            )
+            if mixed_row_reason is not None:
+                violation = sanity.SanityViolation(mixed_row_reason)
+                logger.debug(
+                    "[atomic-row] action=withhold reason=%s child=%s parent=%s",
+                    ATOMIC_ROW_WITHHOLD_MIXED_ROW,
+                    child_person.id, parent_person.id,
+                )
         # M042/S05 (B1): a same-named woman across two marriages. When this
         # parent's recorded marriage to the child's other recorded parent
         # began years after the child's birth, and the same parent has an
@@ -5165,6 +5417,28 @@ def process_search_hit(
                 child_person.id,
                 notes=[refusal_note],
             )
+            # M097/S01 (R188): the parent side of a name-only contradicted
+            # cell is the identity the row's content disproves. Two things
+            # follow from it, both INV-03-safe: the parent node carries the
+            # same reviewable note (both endpoints stay, the edge is what is
+            # refused), and the pair is recorded for the relatives loop so
+            # the SAME row's spouse candidate cannot marry the two cells the
+            # row itself proves are not this child's couple.
+            if (
+                co_parent_person is not None
+                and parent_person.id != co_parent_person.id
+            ):
+                ambiguous_pair_reason = _ambiguous_parent_cell_contradiction(
+                    graph, parent_person, parent_cell_states_own_birth_data,
+                    pcf.child_birth_year,
+                )
+                if ambiguous_pair_reason is not None:
+                    graph.merge_person_attrs(
+                        parent_person.id, notes=[refusal_note],
+                    )
+                    withheld_parent_spouse_pairs[
+                        frozenset({parent_person.id, co_parent_person.id})
+                    ] = ambiguous_pair_reason
             if "before child's birth" in violation.reason:
                 # M081/S03: this refusal rests on the parent's currently
                 # recorded death, and a later document can prove that death
@@ -5712,6 +5986,28 @@ def process_search_hit(
         # edge for an already-recorded spouse is not a new identity and is
         # left alone.
         if candidate.relation_type == "spouse":
+            # M097/S01 (R188): this document's own parent-child loop may have
+            # proved that a name-only parent/spouse cell names someone the
+            # row's stated child data contradicts. The spouse candidate is
+            # that same cell, so the two parents must not be married off each
+            # other either -- one name-free INFO ledger line plus the shared
+            # INV-03 note on both endpoints (the M069 shape; names live in
+            # the notes, never the ledger).
+            withheld_pair_reason = withheld_parent_spouse_pairs.get(
+                frozenset({edge_subject.id, relative.id}),
+            )
+            if withheld_pair_reason is not None:
+                logger.info(
+                    "[depth %d] [parent-spouse-cell] action=withhold "
+                    "reason=%s withheld_a=%s withheld_b=%s",
+                    depth, PARENT_SPOUSE_WITHHOLD_CONTRADICTED,
+                    edge_subject.id, relative.id,
+                )
+                _withhold_spouse_edge(
+                    graph, edge_subject, relative, candidate, depth, logger,
+                    withheld_pair_reason, log_line=False,
+                )
+                continue
             register_violation = _register_parent_couple_violation(
                 edge_subject, relative, candidate,
             )
@@ -7328,6 +7624,30 @@ def run_crawl(
         # ``False`` restores the pre-M069 recording exactly). See
         # config.CrawlConfig.
         spouse_generation_conflict_guard=config.spouse_generation_conflict_guard,
+        # M097/S01 (R188): the ambiguous parent-spouse withhold guard is a
+        # graph setting as well, so its field rollback travels with the graph
+        # the record-time parent-child/spouse sites read
+        # (``--no-ambiguous-parent-spouse-guard`` -> ``False`` restores the
+        # pre-M097 linking exactly). See config.CrawlConfig.
+        ambiguous_parent_spouse_guard=config.ambiguous_parent_spouse_guard,
+        # M097/S02 (R189): the cross-row family grouping guard is a graph
+        # setting too, because ``families()`` is where the grouping happens
+        # (``--no-cross-row-family-guard`` -> ``False`` restores the pre-M097
+        # union of every recorded parent exactly). See config.CrawlConfig.
+        cross_row_family_guard=config.cross_row_family_guard,
+        # M097/S03 (R190): the atomic per-row fact attribution guard is a
+        # graph setting too, so its field rollback travels with the graph the
+        # parent-child record-time site reads
+        # (``--no-atomic-row-attribution`` -> ``False`` restores the pre-M097
+        # linking of the mixed-row shape exactly). See config.CrawlConfig.
+        atomic_row_attribution=config.atomic_row_attribution,
+        register_variant_dedup=config.register_variant_dedup,
+        # M097/S05 (R192): the impossible-fact withholding's field rollback is
+        # a graph setting too, because the reconcile passes that withhold the
+        # impossible death/birth facts live there
+        # (``--no-impossible-fact-withholding`` -> ``False`` restores the
+        # pre-M097 behaviour exactly). See config.CrawlConfig.
+        impossible_fact_withholding=config.impossible_fact_withholding,
     )
     # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
     # one run's count starts here and the single summary line at the end of

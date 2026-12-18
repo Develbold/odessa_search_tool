@@ -54,7 +54,9 @@ from .sanity import (
     MAX_POSTHUMOUS_BIRTH_YEARS,
     MIN_MARRIAGE_AGE_YEARS,
     MIN_PARENT_CHILD_GAP_YEARS,
+    check_birth_after_children,
     check_parent_child,
+    death_date_precedes_birth_date,
     parse_date,
 )
 
@@ -1161,6 +1163,11 @@ class PersonGraph:
         parent_statement_identity_guard: bool = True,
         agreeing_suffix_rejoin: bool = True,
         spouse_generation_conflict_guard: bool = True,
+        ambiguous_parent_spouse_guard: bool = True,
+        cross_row_family_guard: bool = True,
+        atomic_row_attribution: bool = True,
+        register_variant_dedup: bool = True,
+        impossible_fact_withholding: bool = True,
     ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
@@ -1203,12 +1210,91 @@ class PersonGraph:
         withholds one whose same-surname grooms stand in different
         generations within a year; with it False the loop records the union
         exactly as the pre-M069 crawl did. The predicate itself is always
-        available -- the flag only decides whether the guard is applied."""
+        available -- the flag only decides whether the guard is applied.
+
+        ``ambiguous_parent_spouse_guard`` is the M097/S01 (R188)
+        ambiguous-parent-spouse withhold guard's field rollback (see
+        ``config.CrawlConfig``): with it True (the default) a parent or
+        spouse cell that carries no birth data of its own and whose row's
+        own stated child data contradicts the identity the cell resolved to
+        by shared name records no edge -- the crawl withholds the parent
+        edge and the row's spouse pair, keeping both Person nodes with an
+        INV-03 note; with it False the pre-M097 linking is restored exactly.
+        The predicate lives in ``crawl.py``; this flag is the one setting
+        both the record-time and the register mother-cell site read.
+
+        ``cross_row_family_guard`` is the M097/S02 (R189) cross-row family
+        grouping guard's field rollback (see ``config.CrawlConfig``): with it
+        True (the default) ``families()`` may put two recorded parents of one
+        child in the same inferred family only when the parent-child edges
+        that name them were stated in the same source scope (one register row,
+        or one family-sheet block) or the two people are already a recorded
+        spouse pair. A father cell from one row and a mother cell from another
+        are never paired merely because a child carries an edge from each;
+        each row's own parent keeps its own family, both nodes and both edges
+        surviving (INV-03). With it False the pre-M097 union of every recorded
+        parent is restored exactly.
+
+        ``atomic_row_attribution`` is the M097/S03 (R190) per-row attribution
+        guard's field rollback (see ``config.CrawlConfig``): with it True (the
+        default) the crawl refuses a parent-child edge whose row states no
+        birth data for the child while the child identity is dated by a
+        DIFFERENT row and the row names its parent only by name -- the birth
+        date and the parent identities never come from different rows. The
+        child keeps its date and an INV-03 note, both Person nodes stay, and
+        no edge (and therefore no exported family) is recorded. With it False
+        the pre-M097 linking of that mixed-row shape is restored exactly. The
+        predicate lives in ``crawl.py``; this flag is the one setting the
+        parent-child record-time site reads.
+
+        ``register_variant_dedup`` is the M097/S04 (R191) parent-pair+birth
+        identity key's field rollback (see ``config.CrawlConfig``): with it
+        True (the default) a register row's child mention joins an identity
+        already minted in this run whose recorded content is the same -- the
+        same name key, the same FULL stated birth date, the same stated birth
+        place and the same two stated parent names
+        (``person_identity.register_variant_identity_key``). Two volumes
+        transcribing one child then build ONE identity, so the child's family
+        is never split into a full family plus a half family. With it False
+        the pre-M097 routing is restored exactly: every mention mints (or
+        joins) purely on its own document-local suffix. The key never merges
+        on anything partial or merely similar -- a differing day, a differing
+        place, a missing date component or a different parent pair all keep
+        the two mentions apart (INV-02). The lookup lives in
+        ``get_or_create_register_child``; the crawl's two child-mint sites
+        call it.
+
+        ``impossible_fact_withholding`` is the M097/S05 (R192) impossible-fact
+        withholding's field rollback (see ``config.CrawlConfig``): with it True
+        (the default) a stated death that provably is not this person's (a
+        same-year death DATE before the birth DATE, or a death before a birth
+        the person's own dated children prove false) and a stated birth that
+        its own dated children prove false are withheld as FACTS while the
+        person, the other facts and the surviving edges stay (INV-03). With it
+        False the pre-M097 behaviour is restored exactly: the year-only
+        death-before-birth withhold still runs, the birth-after-children
+        retraction and the full-date death comparison do not, and a withheld
+        parent-child edge does not protect a death fact the family passes
+        would otherwise withhold.
+        """
         self.exact_suffix_identity_route = exact_suffix_identity_route
         self.source_less_mint_guard = source_less_mint_guard
         self.parent_statement_identity_guard = parent_statement_identity_guard
         self.agreeing_suffix_rejoin = agreeing_suffix_rejoin
         self.spouse_generation_conflict_guard = spouse_generation_conflict_guard
+        self.ambiguous_parent_spouse_guard = ambiguous_parent_spouse_guard
+        self.cross_row_family_guard = cross_row_family_guard
+        self.atomic_row_attribution = atomic_row_attribution
+        self.register_variant_dedup = register_variant_dedup
+        self.impossible_fact_withholding = impossible_fact_withholding
+        # Parent-child edges a pass has WITHHELD (parent_id, child_id). A
+        # withheld edge is not evidence the relationship is true, but its
+        # disappearance must not be read as "this family is complete and all
+        # of it follows the person's death" -- absence of evidence is not
+        # evidence of absence. The death-before-family pass consults this
+        # record so a withheld edge cannot suppress an otherwise-supported
+        # death fact (M097/S05/R192). Re-adding the edge removes the record.
+        self._withheld_parent_child_pairs: set[tuple[str, str]] = set()
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
@@ -1228,6 +1314,21 @@ class PersonGraph:
         # a non-matchable name still never enters the name index (D-08 /
         # INV-02). See ``get_or_create_person``.
         self._identity_anchor_index: dict[str, str] = {}
+        # M097/S04 (R191): the parent-pair+birth key's mint-time bindings,
+        # key digest -> person id (see ``get_or_create_register_child``).
+        # Purely additive beside ``_identity_index``: a mention whose own
+        # stated (name, full birth date, birth place, parent pair) matches a
+        # binding joins that identity instead of minting a second one under
+        # its document-local suffix. Deliberately NOT a second identity
+        # index: it never answers a name lookup, only the exact-content
+        # rejoin, and every entry is re-validated against ``_people`` and
+        # ``_identity_index`` at read time -- so a post-crawl identity merge
+        # (which removes the merged id and consolidates the survivor's index
+        # key) cannot serve a stale binding, and no version counter needs a
+        # bump for it (the same read-time-validated shape as
+        # ``_identity_anchor_index``). A digest is opaque, so this map can
+        # never leak a name or a date into a log line (INV-05).
+        self._register_variant_index: dict[str, str] = {}
         self._marriages: dict[frozenset[str], tuple[str | None, str | None]] = {}
         # Marriage provenance (R016/R031): per couple, the FactSource of
         # each marriage field that WON the merge -- recorded exactly when
@@ -1545,6 +1646,121 @@ class PersonGraph:
         # bumps: it only widens given_names/surnames and lowers
         # depth_discovered, none of which change resolution.
         self._identity_version += 1
+        return person
+
+    def _register_variant_key(
+        self,
+        given: str,
+        surname: str,
+        variant_table: VariantTable,
+        birth_date: str | None,
+        birth_place: str | None,
+        parent_pair: Iterable[tuple[str, str]],
+    ) -> "person_identity.RegisterVariantIdentityKey | None":
+        """The M097/S04 (R191) parent-pair+birth key for one child mention.
+
+        ``None`` when the field rollback (``register_variant_dedup``) is off,
+        and ``None`` whenever the mention does not state every part the key
+        needs (a matchable name, a FULL birth date, a birth place, exactly
+        two distinct matchable parent names) -- in both cases the caller
+        keeps the historic minting exactly."""
+        if not self.register_variant_dedup:
+            return None
+        return person_identity.register_variant_identity_key(
+            given,
+            surname,
+            birth_date=birth_date,
+            birth_place=birth_place,
+            parent_pair=parent_pair,
+            variant_table=variant_table,
+        )
+
+    def get_or_create_register_child(
+        self,
+        given: str,
+        surname: str,
+        variant_table: VariantTable,
+        depth: int,
+        identity_suffix: str | None = None,
+        *,
+        birth_date: str | None = None,
+        birth_place: str | None = None,
+        parent_pair: Iterable[tuple[str, str]] = (),
+        identity_anchor: str | None = None,
+    ) -> Person:
+        """Get-or-create one register row's child, keyed on its own content
+        (M097/S04, R191).
+
+        The defect this closes is a cross-DOCUMENT one: two register volumes
+        transcribe the same child, and the identity suffix each volume mints
+        is document-local (one volume keys the child on its parent pair, the
+        other on a birth-year collision suffix, or on nothing), so the same
+        child becomes two identities. When one row's parent edge is then
+        refused by an ordinary gate, the second identity keeps only the other
+        parent and exports as a half family beside the child's real family.
+        The existing post-crawl merges cannot repair it either: they require
+        the two identities' recorded parent SETS to agree, and one of them
+        records a single parent.
+
+        So the rejoin happens here, at mint time, on the record's own stated
+        content: a mention stating the same name key, the same FULL birth
+        date, the same birth place and the same two parent names as an
+        identity already minted in this run joins that identity instead of
+        minting a second one. The join is routed through
+        :meth:`get_or_create_person` with the bound identity's own index
+        suffix, so the ordinary bookkeeping (widen the name sets, lower
+        ``depth_discovered``, register a source anchor) happens exactly as it
+        does for any repeat mention.
+
+        Additive by construction, and that is the INV-02 argument: the key is
+        only ever CONSULTED, never used to mint. A mention with no key, no
+        binding or a stale binding takes the historic path unchanged, so
+        nothing that merges today can split. A differing day, a differing
+        place, a year-only date, a missing place or a different parent pair
+        all derive a different key (or none), so conflicting birth data and
+        distinct parent pairs never merge -- exact canonical equality only,
+        never similarity and never a tolerance.
+
+        A binding is validated at read time against ``_people`` and the
+        identity index; a binding whose person was merged away (or is no
+        longer indexed) is dropped rather than served. Idempotent: a second
+        mention of the same row finds the binding and joins the same person.
+
+        One INFO ledger line records the rejoin, name-free (person id plus a
+        truncated opaque digest), so the decision is reviewable in the run log
+        without putting a name or a date in it (INV-05)."""
+        key = self._register_variant_key(
+            given, surname, variant_table, birth_date, birth_place, parent_pair,
+        )
+        if key is not None:
+            bound_id = self._register_variant_index.get(key.stable_id)
+            if bound_id is not None:
+                bound_key = (
+                    self.identity_index_key_for_person(bound_id)
+                    if bound_id in self._people
+                    else None
+                )
+                if bound_key is not None:
+                    logger.info(
+                        "[register-variant] action=rejoin "
+                        "reason=same-name-birth-date-place-parent-pair "
+                        "person=%s key=%s",
+                        bound_id,
+                        key.stable_id[:12],
+                    )
+                    return self.get_or_create_person(
+                        given, surname, variant_table, depth,
+                        identity_suffix=bound_key[2],
+                        identity_anchor=identity_anchor,
+                    )
+                self._register_variant_index.pop(key.stable_id, None)
+        person = self.get_or_create_person(
+            given, surname, variant_table, depth,
+            identity_suffix=identity_suffix,
+            identity_anchor=identity_anchor,
+        )
+        if key is not None:
+            self._register_variant_index[key.stable_id] = person.id
         return person
 
     def identity_index_snapshot(
@@ -3102,7 +3318,10 @@ class PersonGraph:
         topology version is bumped (D085) because a pcg edge changed, and
         the phase-2 descendant set is not rebuilt (it only ever grows as
         the sweep discovers people; a withheld edge is still reviewable in
-        the review index). No identity index entry is touched."""
+        the review index). No identity index entry is touched. The withheld
+        pair is remembered (``_withheld_parent_child_pairs``) so the
+        death-before-family pass does not read its absence as a complete
+        family (M097/S05/R192)."""
         removed = 0
         for a, b in ((person_a_id, person_b_id), (person_b_id, person_a_id)):
             for key, data in list(self.g.get_edge_data(a, b, default={}).items()):
@@ -3110,6 +3329,13 @@ class PersonGraph:
                     continue
                 self.g.remove_edge(a, b, key=key)
                 removed += 1
+                if data["rel"].type == "parent-child":
+                    # Keep the fact that this edge existed and was withheld:
+                    # the death-before-family pass must not read the removed
+                    # edge as "no family event here" (M097/S05/R192).
+                    self._withheld_parent_child_pairs.add(
+                        (data["rel"].person_a, data["rel"].person_b),
+                    )
         if removed and rel_type == "parent-child":
             for a, b in ((person_a_id, person_b_id), (person_b_id, person_a_id)):
                 if self._parent_child_graph.has_edge(a, b):
@@ -4061,6 +4287,11 @@ class PersonGraph:
         undirected = rel.type in ("spouse", "sibling")
         self.g.add_edge(rel.person_a, rel.person_b, rel=rel, undirected=undirected)
         if rel.type == "parent-child":
+            # A re-added edge is recorded again, so its earlier withhold is no
+            # longer "missing family evidence" for the death-fact pass.
+            self._withheld_parent_child_pairs.discard(
+                (rel.person_a, rel.person_b),
+            )
             self._parent_child_graph.add_edge(
                 rel.person_a, rel.person_b,
                 parent_statement=rel.parent_statement,
@@ -4110,13 +4341,82 @@ class PersonGraph:
             return {root_id}
         return set(nx.node_connected_component(self.g.to_undirected(as_view=True), root_id))
 
+    def _family_parent_groups(
+        self,
+        parent_edges: list[tuple[str, str | None]],
+        spouse_pairs: dict[frozenset[str], float],
+    ) -> list[set[str]]:
+        """The parent sets one child may appear under in ``families()``.
+
+        M097/S02 (R189): an inferred family may only connect a father cell and
+        a mother cell that co-occur in the same source scope -- one register
+        row, or one family-sheet block -- or that the graph already records as
+        spouses. ``parent_edges`` carries each recorded parent of this child
+        with the scope its edge was quoted from; a child reached through two
+        different rows therefore yields one group per row instead of one
+        union, so no FAM pairs the row-A father with the row-B mother.
+
+        Fail-open boundaries: a single parent, a child whose parents all share
+        one scope (the ordinary same-row/same-sheet shape), and a child with
+        any edge that carries no scope at all (no row identity -- absence of a
+        second scope is not evidence of a different row) keep the pre-M097
+        single group. With ``cross_row_family_guard`` False the pre-M097 union
+        is restored exactly.
+        """
+        parent_ids = {parent_id for parent_id, _ in parent_edges}
+        if (
+            not self.cross_row_family_guard
+            or len(parent_ids) < 2
+            or any(scope is None for _, scope in parent_edges)
+        ):
+            return [set(parent_ids)]
+
+        # Union parents quoted from the same scope, and parents the graph
+        # already records as spouses. The marriage is independent evidence of
+        # the pair, so the cross-row rule must not dissolve a recorded couple
+        # whose two parent edges simply arrived from different documents.
+        by_scope: dict[str, set[str]] = {}
+        for parent_id, scope in parent_edges:
+            # ``scope`` is non-None here (guarded above); ``or ""`` keeps the
+            # loop total without a production assert.
+            by_scope.setdefault(scope or "", set()).add(parent_id)
+
+        order = sorted(parent_ids, key=lambda pid: int(pid[1:]))
+        index = {pid: i for i, pid in enumerate(order)}
+        uf = list(range(len(order)))
+
+        def find(x: int) -> int:
+            while uf[x] != x:
+                uf[x] = uf[uf[x]]
+                x = uf[x]
+            return x
+
+        def union(a: int, b: int) -> None:
+            root_a, root_b = find(a), find(b)
+            if root_a != root_b:
+                uf[root_b] = root_a
+
+        for scope_parents in by_scope.values():
+            scope_order = sorted(scope_parents, key=lambda pid: int(pid[1:]))
+            for other in scope_order[1:]:
+                union(index[scope_order[0]], index[other])
+        for i, first in enumerate(order):
+            for second in order[i + 1:]:
+                if frozenset({first, second}) in spouse_pairs:
+                    union(index[first], index[second])
+
+        groups: dict[int, set[str]] = {}
+        for parent_id in order:
+            groups.setdefault(find(index[parent_id]), set()).add(parent_id)
+        return list(groups.values())
+
     def families(self, min_confidence: float = 0.0) -> list[FamilyGroup]:
         """Derive FAM-shaped groups from spouse and parent-child edges at
         or above ``min_confidence``. Single-parent and childless-couple
         groups are valid; sibling-only relationships (no shared parent)
         cannot become a structural FAM and are left to NOTE cross-refs."""
         spouse_pairs: dict[frozenset[str], float] = {}
-        parent_child: list[tuple[str, str, float]] = []
+        parent_child: list[tuple[str, str, float, str | None]] = []
 
         for rel in self.relationships():
             if rel.confidence < min_confidence:
@@ -4125,7 +4425,18 @@ class PersonGraph:
                 key = frozenset({rel.person_a, rel.person_b})
                 spouse_pairs[key] = max(spouse_pairs.get(key, 0.0), rel.confidence)
             elif rel.type == "parent-child":
-                parent_child.append((rel.person_a, rel.person_b, rel.confidence))
+                # The source scope (register row / family-sheet block) the
+                # edge was quoted from. Two parent edges of one child share it
+                # only when one row states both cells; the M097/S02 cross-row
+                # guard below reads it to refuse pairing cells from different
+                # rows. The row's own text IS its identity here -- the same
+                # text restated by another document states the same row, and
+                # an empty snippet is an honest gap, never a scope.
+                snippet = rel.evidence.snippet_text
+                scope = snippet if snippet else None
+                parent_child.append(
+                    (rel.person_a, rel.person_b, rel.confidence, scope)
+                )
 
         groups: dict[frozenset[str], FamilyGroup] = {}
         next_fam_id = 1
@@ -4144,24 +4455,29 @@ class PersonGraph:
         for pair_key, confidence in spouse_pairs.items():
             group_for(pair_key, confidence)
 
-        # index children by their set of known parents
-        parent_sets: dict[str, set[str]] = {}
-        for parent_id, child_id, confidence in parent_child:
-            parent_sets.setdefault(child_id, set()).add(parent_id)
+        # index children by their set of known parents, keeping each parent
+        # edge's source scope for the M097/S02 cross-row grouping rule.
+        parent_edges: dict[str, list[tuple[str, str | None]]] = {}
+        child_confidence: dict[tuple[str, str], float] = {}
+        for parent_id, child_id, confidence, scope in parent_child:
+            parent_edges.setdefault(child_id, []).append((parent_id, scope))
+            previous = child_confidence.get((parent_id, child_id))
+            if previous is None or confidence > previous:
+                child_confidence[(parent_id, child_id)] = confidence
 
-        child_confidence: dict[tuple[str, str], float] = {
-            (p, c): conf for p, c, conf in parent_child
-        }
-
-        for child_id, parents in parent_sets.items():
-            key = frozenset(parents)
-            confs = [child_confidence[(p, child_id)] for p in parents]
-            note = None
-            if len(parents) == 2 and key not in spouse_pairs:
-                note = "inferred family grouping: no direct spousal evidence between parents"
-            group = group_for(key, min(confs), note=note)
-            if child_id not in group.child_ids:
-                group.child_ids.append(child_id)
+        for child_id, edges in parent_edges.items():
+            for parents in self._family_parent_groups(edges, spouse_pairs):
+                key = frozenset(parents)
+                confs = [child_confidence[(p, child_id)] for p in parents]
+                note = None
+                if len(parents) == 2 and key not in spouse_pairs:
+                    note = (
+                        "inferred family grouping: no direct spousal evidence "
+                        "between parents"
+                    )
+                group = group_for(key, min(confs), note=note)
+                if child_id not in group.child_ids:
+                    group.child_ids.append(child_id)
 
         # assign husb/wife/single-parent slots
         for key, group in groups.items():
@@ -5430,6 +5746,12 @@ class PersonGraph:
            child's birth, or whose child's birth predates the parent's other
            recorded children by more than a plausible maximum (INV-03: edge
            rejected, both people kept);
+        11a. withhold a stated BIRTH that its own dated children prove false
+           (M097/S05): the birth is stated once, every dated child's birth
+           year is strictly earlier, and those children's winning birth
+           statements cite at least two independent documents -- the FACT is
+           rejected, so the correct child edges survive (INV-03) instead of
+           being withheld on the impossible birth;
         12. note each same-name pair the duplicate merge (sub-pass 4) leaves
            split because one side states a vital datum the other lacks -- an
            INV-03 note on both nodes naming the field labels only, plus one
@@ -5570,6 +5892,12 @@ class PersonGraph:
         # does not depend on document or edge order.
         self._retract_same_date_death_as_marriage(changes, log)
         self._retract_death_contradicted_by_family(changes, log)
+        # M097/S05: the same contradiction on the BIRTH side. A stated birth
+        # that follows every dated child's birth makes every child edge
+        # impossible, so withhold the fact BEFORE the chronological pass
+        # rejects those (correct) edges on it, and before the deferred-claim
+        # restore judges a claim the crawl refused on that same birth.
+        self._retract_birth_contradicted_by_children(changes, log)
         # M081/S03 terminal half of the same repair: a parent-child claim the
         # crawl refused only on the (now retracted or contested) death is
         # restored before the chronological pass, whose birth/death
@@ -5610,6 +5938,11 @@ class PersonGraph:
         self._withhold_same_sex_spouse_edges(changes, log)
         self._withhold_impossible_marriages(changes, log)
         self._withhold_death_before_birth_deaths(changes, log)
+        # M097/S05 terminal re-check of the birth-side contradiction: the
+        # same duplicate merge can move a garbage birth onto an identity that
+        # now holds dated children, and it must be withheld BEFORE the
+        # chronological re-check below rejects those edges on it. Idempotent.
+        self._retract_birth_contradicted_by_children(changes, log)
         # The chronological parent-child re-check also belongs in the
         # terminal cluster: the final duplicate merge can move a
         # birth-dated adult's edges onto a same-named infant identity (or
@@ -6076,6 +6409,36 @@ class PersonGraph:
         ]
         return str(death.year)
 
+    def _withhold_birth_facts(self, person_id: str) -> str | None:
+        """Remove a birth the person provably cannot have, keeping the person
+        (INV-03's shape: the check rejects the fact, never the person).
+
+        Returns the stated birth year as the ledger/note value, or ``None``
+        when there was nothing to remove. Provenance and the birth-year tally
+        go with the fact: a value no longer on the Person must not keep a
+        citation that would make the review index show a fact the export does
+        not carry. The place goes with it, exactly as the death withholder
+        keeps a death's place beside its year -- both cells are one statement
+        of one event. A birth-disagreement note describes a fact that is no
+        longer here, so it goes too."""
+        person = self._people[person_id]
+        birth = parse_date(person.birth_year)
+        if birth is None:
+            return None
+        for field in ("birth_year", "birth_place"):
+            person._forget_statements(field)
+            person.fact_provenance.pop(field, None)
+        tallies = self._date_tallies.get(person_id)
+        if tallies is not None:
+            tallies.pop("birth_year", None)
+            if not tallies:
+                self._date_tallies.pop(person_id, None)
+        person.notes = [
+            note for note in person.notes
+            if not note.startswith("Sources disagree on birth")
+        ]
+        return str(birth.year)
+
     def _withhold_death_before_birth(
         self, person_id: str,
         changes: list[FamilyConsistencyChange], logger: logging.Logger,
@@ -6096,15 +6459,41 @@ class PersonGraph:
         person = self._people.get(person_id)
         if person is None:
             return False
-        if not _death_precedes_birth(person.death_year, person.birth_year):
+        # M097/S05/T03 (R192): the death must not be rejected on a birth that
+        # is ITSELF the impossible fact. When the person's own dated children
+        # prove the stated birth false (two independent documents, the T02
+        # doctrine), the birth is the side to withhold -- suppressing the
+        # death here would also cost an otherwise-supported death fact. The
+        # birth retraction pass runs later in the same reconcile and rejects
+        # the birth; this guard keeps the death until then.
+        if (
+            self.impossible_fact_withholding
+            and self._birth_after_children_contradiction(person_id)
+        ):
+            return False
+        # Two resolutions of one impossibility (M097/S05): the year-level
+        # signal the identity split uses (kept for the parse shapes only
+        # it accepts, e.g. a year range), OR -- with the S05 field rollback
+        # on -- the full-date comparison that catches the same-year shape
+        # (birth 14 Dec 1907, death 2 Jan 1907) the year-only signal cannot
+        # see. Either one proves the death is not this person's.
+        if not (
+            _death_precedes_birth(person.death_year, person.birth_year)
+            or (
+                self.impossible_fact_withholding
+                and death_date_precedes_birth_date(
+                    person.birth_year, person.death_year,
+                )
+            )
+        ):
             return False
         withdrawn_year = self._withhold_death_facts(person_id)
         if withdrawn_year is None:  # defensive: the parse succeeded above
             return False
         note = (
             "Family consistency pass withheld this person's stated "
-            f"death ({withdrawn_year}): the stated death year precedes "
-            "the person's stated birth year, so the death cannot be "
+            f"death ({withdrawn_year}): the stated death precedes "
+            "the person's stated birth, so the death cannot be "
             "this person's, and no same-named identity could be "
             "positively identified as its owner -- verify against the "
             "source documents."
@@ -6133,6 +6522,42 @@ class PersonGraph:
             if person_id not in self._people:
                 continue
             self._withhold_death_before_birth(person_id, changes, logger)
+
+    def _withheld_child_event_predates_death(
+        self, person_id: str, death_year: int, birth_year: int | None,
+    ) -> bool:
+        """Does a WITHHELD parent-child edge state a family event that
+        breaks the "the whole family follows this death" premise?
+
+        A withheld edge is gone from the recorded family, so the death-
+        before-family pass would otherwise read the remaining events as the
+        complete family and withhold an otherwise-supported death (M097/S05/
+        R192: a withheld edge must not suppress a death fact). The child's
+        current stated birth year is the same positive statement a recorded
+        edge carries -- it is read at decision time, so a birth arriving
+        after the withhold still counts. An impossible child year (before the
+        parent's own plausible childbearing floor) is not evidence, matching
+        ``_plausible_family_event_years``; a missing year is silence. Only
+        calls made while the S05 field rollback is on, because with it off
+        the pre-M097 death withhold is the contract.
+        """
+        for parent_id, child_id in self._withheld_parent_child_pairs:
+            if parent_id != person_id:
+                continue
+            child = self._people.get(child_id)
+            if child is None:
+                continue
+            year = _extract_year(child.birth_year)
+            if year is None:
+                continue
+            if (
+                birth_year is not None
+                and year < birth_year + MIN_PARENT_CHILD_GAP_YEARS
+            ):
+                continue
+            if year <= death_year + CONFLICTING_YEAR_GAP_THRESHOLD:
+                return True
+        return False
 
     def _relocate_impossible_family_death(
         self, variant_table: VariantTable,
@@ -6195,7 +6620,15 @@ class PersonGraph:
 
         Idempotent: a moved death is no longer on the source, a withheld one
         is gone, and neither receiver becomes a candidate (the owner holds no
-        family; the withheld person holds no death)."""
+        family; the withheld person holds no death).
+
+        M097/S05/T03 (R192): a WITHHELD parent-child edge is absence of
+        evidence, never evidence that the family ends before the death. When
+        the person holds one whose child is dated on or before the generation
+        threshold, the family is not provably all-after-the-death, so the
+        borrowed-death decision is declined and the otherwise-supported death
+        stays (``_withheld_child_event_predates_death``). The guard is part of
+        the S05 field rollback."""
         group_of: dict[str, tuple[str, str]] = {}
         groups = self._identity_key_groups(variant_table)
         for key, ids in groups.items():
@@ -6244,6 +6677,17 @@ class PersonGraph:
                 and any(
                     year > death.year + CONFLICTING_YEAR_GAP_THRESHOLD
                     for year in married_after
+                )
+                # M097/S05/T03 (R192): a WITHHELD parent-child edge is not
+                # the absence of a family event. If its child is dated on or
+                # before the generation threshold, the family is not wholly
+                # after the death and the death must stay -- otherwise the
+                # withhold would suppress an otherwise-supported fact.
+                and not (
+                    self.impossible_fact_withholding
+                    and self._withheld_child_event_predates_death(
+                        person_id, death.year, birth_year,
+                    )
                 )
             )
             if not lifespan_impossible and not family_after_death:
@@ -7925,6 +8369,22 @@ class PersonGraph:
                 else claim
                 for claim in self._deferred_parent_child_claims
             ]
+
+        # M097/S05/T03: a withheld parent-child pair names the same endpoint
+        # ids, so a merge must remap it too or the survivor loses the record
+        # that its family evidence is incomplete.
+        if self._withheld_parent_child_pairs:
+            remapped_pairs: set[tuple[str, str]] = set()
+            for parent_id, child_id in self._withheld_parent_child_pairs:
+                new_parent = (
+                    keeper_id if parent_id == duplicate_id else parent_id
+                )
+                new_child = (
+                    keeper_id if child_id == duplicate_id else child_id
+                )
+                if new_parent != new_child:
+                    remapped_pairs.add((new_parent, new_child))
+            self._withheld_parent_child_pairs = remapped_pairs
 
         # Remove the duplicate's edges and node before re-adding moved edges,
         # so a new edge cannot be confused with one of its own old copies.
@@ -10880,6 +11340,146 @@ class PersonGraph:
                 related_ids=tuple(child_id for child_id, _ in contradicting),
                 birth_year=parent.birth_year,
                 death_year=withheld_year,
+            )
+
+    def _birth_after_children_contradiction(
+        self, parent_id: str,
+    ) -> list[tuple[str, str]]:
+        """The children whose dated births make this parent's stated birth
+        impossible, with the document each birth statement cites.
+
+        The shared predicate of the M097/S05/T02 retraction and the T03
+        death-before-birth guard: both must agree on WHICH side of the
+        contradiction is impossible. Returns ``[]`` unless the birth is ONE
+        statement, at least two children are dated strictly before it, and
+        those children's winning birth statements cite at least two distinct
+        documents other than the birth's own -- the corroboration doctrine
+        ``_retract_death_contradicted_by_family`` already applies. Read-only.
+        """
+        parent = self._people.get(parent_id)
+        if parent is None or parse_date(parent.birth_year) is None:
+            return []
+        birth_statements = parent.statements_for("birth_year")
+        if len(birth_statements) != 1:
+            return []
+        birth_document = birth_statements[0].document_url
+        children_by = self._family_index()[1]
+        child_ids = sorted(
+            (
+                child_id
+                for child_id in children_by.get(parent_id, ())
+                if child_id in self._people
+                and self._people[child_id] is not parent
+            ),
+            key=lambda pid: int(pid[1:]),
+        )
+        if len(child_ids) < 2:
+            return []
+        if check_birth_after_children(
+            parent,
+            [self._people[child_id].birth_year for child_id in child_ids],
+        ) is None:
+            return []
+        contradicting: list[tuple[str, str]] = []
+        for child_id in child_ids:
+            child = self._people[child_id]
+            winner = child.winner_statement("birth_year")
+            if winner is None or not winner.document_url:
+                continue
+            contradicting.append((child_id, winner.document_url))
+        if len(contradicting) < 2:
+            return []
+        independent = {
+            url for _, url in contradicting if url != birth_document
+        }
+        if len(independent) < 2:
+            return []
+        return contradicting
+
+    def _retract_birth_contradicted_by_children(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold a stated birth that the person's own dated children prove
+        false (M097/S05/T02).
+
+        The mirror image of ``_retract_death_contradicted_by_family``: there
+        the DEATH is the fact the family contradicts, here it is the BIRTH.
+        The measured shape is a garbage birth year -- a cell misaligned onto
+        the wrong person, or a year belonging to another generation -- while
+        the children's own rows agree with each other:
+
+            father birth 1950, recorded children born 1900 and 1910
+
+        ``check_parent_child`` then rejects every child edge ("birth-year gap
+        of -50y is below the plausible minimum"), so sub-pass 11 fragments the
+        family and the export still carries an impossible ``BIRT 1950``. The
+        edge withhold acts on the wrong side of the contradiction: the birth
+        is the fact that cannot be true, so it is withheld here (INV-03:
+        reject the fact, keep the person and the correct edges).
+
+        Deliberately narrow, so an ordinary too-small age gap or a single
+        mistyped child year keeps the existing edge withhold:
+
+        * the birth is ONE statement -- a second document restating it
+          corroborates it, and children cannot outvote a corroborated birth
+          (matching ``_retract_death_contradicted_by_family`` and
+          ``_stated_death_years``'s silence-not-contradiction rule);
+        * ``sanity.check_birth_after_children`` fires: every dated child's
+          birth year is strictly EARLIER than the person's stated birth year
+          (the shared flag, so the review flag and this withhold can never
+          disagree);
+        * at least TWO children are dated before it, and their winning birth
+          statements cite at least TWO distinct documents, none of them the
+          birth's own document -- the contradiction is independently
+          corroborated rather than one register disagreeing with itself.
+
+        When it fires, the birth facts are withheld (``_withhold_birth_facts``)
+        and the child edges stay. It also runs before the deferred-claim
+        restore, so a parent-child claim the crawl refused on a death arm is
+        judged against the corrected person; a claim the crawl refused on its
+        own too-small birth gap was never deferred (``crawl.py`` keeps only
+        the "before child's birth" refusals), which is why the edges this
+        pass can save are the ones already on the graph.
+        Deterministic and order-independent: it reads the final graph,
+        iterates ids in numeric order, and each parent is judged from its own
+        children, so no earlier withhold in the same pass can flip the
+        decision. Idempotent: the survivor holds no birth, so a second call
+        finds nothing. The whole pass is the S05 field rollback's subject
+        (``impossible_fact_withholding``): with it False the pre-M097 edge
+        withhold is restored exactly.
+
+        T03 shares ``_birth_after_children_contradiction`` with the
+        death-before-birth withhold: a death followed by a birth these same
+        children prove false is kept, because the BIRTH is the impossible
+        side. Whichever pass reaches the contradiction first, the birth is
+        the fact that is rejected."""
+        if not self.impossible_fact_withholding:
+            return
+        for parent_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if parent_id not in self._people:
+                continue
+            parent = self._people[parent_id]
+            contradicting = self._birth_after_children_contradiction(parent_id)
+            if not contradicting:
+                continue
+            withheld_year = self._withhold_birth_facts(parent_id)
+            if withheld_year is None:  # defensive: the parse above succeeded
+                continue
+            note = (
+                "Family consistency pass withheld this person's stated birth "
+                f"({withheld_year}): {len(contradicting)} dated children are "
+                "each recorded before that year, so the birth cannot be this "
+                "person's -- verify against the source documents."
+            )
+            if note not in parent.notes:
+                parent.notes.append(note)
+            self._record_consistency_change(
+                changes, logger,
+                action="withhold-birth",
+                reason="birth-after-children",
+                person_id=parent_id,
+                related_ids=tuple(child_id for child_id, _ in contradicting),
+                birth_year=withheld_year,
             )
 
     def _restore_deferred_parent_child_claims(
