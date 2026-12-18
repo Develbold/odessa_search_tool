@@ -1161,6 +1161,7 @@ class PersonGraph:
         parent_statement_identity_guard: bool = True,
         agreeing_suffix_rejoin: bool = True,
         spouse_generation_conflict_guard: bool = True,
+        ambiguous_parent_spouse_guard: bool = True,
     ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
@@ -1203,12 +1204,24 @@ class PersonGraph:
         withholds one whose same-surname grooms stand in different
         generations within a year; with it False the loop records the union
         exactly as the pre-M069 crawl did. The predicate itself is always
-        available -- the flag only decides whether the guard is applied."""
+        available -- the flag only decides whether the guard is applied.
+
+        ``ambiguous_parent_spouse_guard`` is the M097/S01 (R188)
+        ambiguous-parent-spouse withhold guard's field rollback (see
+        ``config.CrawlConfig``): with it True (the default) a parent or
+        spouse cell that carries no birth data of its own and whose row's
+        own stated child data contradicts the identity the cell resolved to
+        by shared name records no edge -- the crawl withholds the parent
+        edge and the row's spouse pair, keeping both Person nodes with an
+        INV-03 note; with it False the pre-M097 linking is restored exactly.
+        The predicate lives in ``crawl.py``; this flag is the one setting
+        both the record-time and the register mother-cell site read."""
         self.exact_suffix_identity_route = exact_suffix_identity_route
         self.source_less_mint_guard = source_less_mint_guard
         self.parent_statement_identity_guard = parent_statement_identity_guard
         self.agreeing_suffix_rejoin = agreeing_suffix_rejoin
         self.spouse_generation_conflict_guard = spouse_generation_conflict_guard
+        self.ambiguous_parent_spouse_guard = ambiguous_parent_spouse_guard
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}

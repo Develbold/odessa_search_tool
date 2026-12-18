@@ -255,6 +255,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "pre-M069 recording exactly",
     )
     parser.add_argument(
+        "--no-ambiguous-parent-spouse-guard", action="store_false",
+        dest="ambiguous_parent_spouse_guard", default=True,
+        help="Do not withhold a parent-child or spouse edge whose parent/spouse "
+             "cell names a recorded identity only by shared name while the "
+             "row's own stated child data contradicts that identity's recorded "
+             "birth/death data (default: withhold). Such a cell names some "
+             "other, unrecorded person; the guard records no parent-child edge "
+             "and no spouse edge between the row's two cells, keeps both Person "
+             "nodes with an INV-03 note, and logs one name-free ledger line. A "
+             "cell that states its own birth data, or a row that states no "
+             "child birth year, is untouched. Turning this off restores the "
+             "pre-M097 linking exactly",
+    )
+    parser.add_argument(
         "--no-day-level-birth-tolerance", action="store_false",
         dest="day_level_birth_tolerance", default=True,
         help="Do not tolerate a same-year day/month birth difference when "
@@ -763,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
         parent_statement_identity_guard=args.parent_statement_identity_guard,
         agreeing_suffix_rejoin=args.agreeing_suffix_rejoin,
         spouse_generation_conflict_guard=args.spouse_generation_conflict_guard,
+        ambiguous_parent_spouse_guard=args.ambiguous_parent_spouse_guard,
         residual_same_statement_merge=args.residual_same_statement_merge,
         day_level_birth_tolerance=args.day_level_birth_tolerance,
         verdict_migration=args.verdict_migration,

@@ -451,6 +451,24 @@ class CrawlConfig:
     # restores the pre-M069 recording exactly. See README.md.
     spouse_generation_conflict_guard: bool = True
 
+    # M097/S01 (R188): the ambiguous parent-spouse guard's field rollback. A
+    # parent or spouse cell that carries no birth data of its own can only
+    # resolve to an already-recorded identity by shared name (INV-02: the
+    # name key, never edit distance). When the ROW's own stated content --
+    # the child's birth year -- contradicts that identity's recorded
+    # birth/death data, the cell names some other, unrecorded person: the
+    # guard withholds the parent-child edge and the spouse edge the same row
+    # would otherwise record between the two cells, keeps both Person nodes
+    # with a reviewable INV-03 note, and logs one name-free ledger line
+    # (reason code + person ids only). A cell that states its own birth data,
+    # or whose row states no child birth year, is untouched -- absence of
+    # evidence is not a contradiction. It is default-ON, so it needs a field
+    # rollback like ``--strategy bfs`` and ``--no-spouse-generation-
+    # conflict``: ``False`` restores the pre-M097 linking exactly. The flag
+    # travels on the graph (``PersonGraph.ambiguous_parent_spouse_guard``) so
+    # every resolve call reads one setting. See README.md.
+    ambiguous_parent_spouse_guard: bool = True
+
     # M066/S03/T02: the review-verdict sidecar re-anchor hook's field
     # rollback.  After this run's review export is written, the sidecar that
     # belongs to the same export base is re-anchored onto the fresh export's
