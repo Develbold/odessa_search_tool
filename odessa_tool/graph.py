@@ -1164,6 +1164,7 @@ class PersonGraph:
         ambiguous_parent_spouse_guard: bool = True,
         cross_row_family_guard: bool = True,
         atomic_row_attribution: bool = True,
+        register_variant_dedup: bool = True,
     ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
@@ -1241,7 +1242,24 @@ class PersonGraph:
         no edge (and therefore no exported family) is recorded. With it False
         the pre-M097 linking of that mixed-row shape is restored exactly. The
         predicate lives in ``crawl.py``; this flag is the one setting the
-        parent-child record-time site reads."""
+        parent-child record-time site reads.
+
+        ``register_variant_dedup`` is the M097/S04 (R191) parent-pair+birth
+        identity key's field rollback (see ``config.CrawlConfig``): with it
+        True (the default) a register row's child mention joins an identity
+        already minted in this run whose recorded content is the same -- the
+        same name key, the same FULL stated birth date, the same stated birth
+        place and the same two stated parent names
+        (``person_identity.register_variant_identity_key``). Two volumes
+        transcribing one child then build ONE identity, so the child's family
+        is never split into a full family plus a half family. With it False
+        the pre-M097 routing is restored exactly: every mention mints (or
+        joins) purely on its own document-local suffix. The key never merges
+        on anything partial or merely similar -- a differing day, a differing
+        place, a missing date component or a different parent pair all keep
+        the two mentions apart (INV-02). The lookup lives in
+        ``get_or_create_register_child``; the crawl's two child-mint sites
+        call it."""
         self.exact_suffix_identity_route = exact_suffix_identity_route
         self.source_less_mint_guard = source_less_mint_guard
         self.parent_statement_identity_guard = parent_statement_identity_guard
@@ -1250,6 +1268,7 @@ class PersonGraph:
         self.ambiguous_parent_spouse_guard = ambiguous_parent_spouse_guard
         self.cross_row_family_guard = cross_row_family_guard
         self.atomic_row_attribution = atomic_row_attribution
+        self.register_variant_dedup = register_variant_dedup
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
@@ -1269,6 +1288,21 @@ class PersonGraph:
         # a non-matchable name still never enters the name index (D-08 /
         # INV-02). See ``get_or_create_person``.
         self._identity_anchor_index: dict[str, str] = {}
+        # M097/S04 (R191): the parent-pair+birth key's mint-time bindings,
+        # key digest -> person id (see ``get_or_create_register_child``).
+        # Purely additive beside ``_identity_index``: a mention whose own
+        # stated (name, full birth date, birth place, parent pair) matches a
+        # binding joins that identity instead of minting a second one under
+        # its document-local suffix. Deliberately NOT a second identity
+        # index: it never answers a name lookup, only the exact-content
+        # rejoin, and every entry is re-validated against ``_people`` and
+        # ``_identity_index`` at read time -- so a post-crawl identity merge
+        # (which removes the merged id and consolidates the survivor's index
+        # key) cannot serve a stale binding, and no version counter needs a
+        # bump for it (the same read-time-validated shape as
+        # ``_identity_anchor_index``). A digest is opaque, so this map can
+        # never leak a name or a date into a log line (INV-05).
+        self._register_variant_index: dict[str, str] = {}
         self._marriages: dict[frozenset[str], tuple[str | None, str | None]] = {}
         # Marriage provenance (R016/R031): per couple, the FactSource of
         # each marriage field that WON the merge -- recorded exactly when
@@ -1586,6 +1620,121 @@ class PersonGraph:
         # bumps: it only widens given_names/surnames and lowers
         # depth_discovered, none of which change resolution.
         self._identity_version += 1
+        return person
+
+    def _register_variant_key(
+        self,
+        given: str,
+        surname: str,
+        variant_table: VariantTable,
+        birth_date: str | None,
+        birth_place: str | None,
+        parent_pair: Iterable[tuple[str, str]],
+    ) -> "person_identity.RegisterVariantIdentityKey | None":
+        """The M097/S04 (R191) parent-pair+birth key for one child mention.
+
+        ``None`` when the field rollback (``register_variant_dedup``) is off,
+        and ``None`` whenever the mention does not state every part the key
+        needs (a matchable name, a FULL birth date, a birth place, exactly
+        two distinct matchable parent names) -- in both cases the caller
+        keeps the historic minting exactly."""
+        if not self.register_variant_dedup:
+            return None
+        return person_identity.register_variant_identity_key(
+            given,
+            surname,
+            birth_date=birth_date,
+            birth_place=birth_place,
+            parent_pair=parent_pair,
+            variant_table=variant_table,
+        )
+
+    def get_or_create_register_child(
+        self,
+        given: str,
+        surname: str,
+        variant_table: VariantTable,
+        depth: int,
+        identity_suffix: str | None = None,
+        *,
+        birth_date: str | None = None,
+        birth_place: str | None = None,
+        parent_pair: Iterable[tuple[str, str]] = (),
+        identity_anchor: str | None = None,
+    ) -> Person:
+        """Get-or-create one register row's child, keyed on its own content
+        (M097/S04, R191).
+
+        The defect this closes is a cross-DOCUMENT one: two register volumes
+        transcribe the same child, and the identity suffix each volume mints
+        is document-local (one volume keys the child on its parent pair, the
+        other on a birth-year collision suffix, or on nothing), so the same
+        child becomes two identities. When one row's parent edge is then
+        refused by an ordinary gate, the second identity keeps only the other
+        parent and exports as a half family beside the child's real family.
+        The existing post-crawl merges cannot repair it either: they require
+        the two identities' recorded parent SETS to agree, and one of them
+        records a single parent.
+
+        So the rejoin happens here, at mint time, on the record's own stated
+        content: a mention stating the same name key, the same FULL birth
+        date, the same birth place and the same two parent names as an
+        identity already minted in this run joins that identity instead of
+        minting a second one. The join is routed through
+        :meth:`get_or_create_person` with the bound identity's own index
+        suffix, so the ordinary bookkeeping (widen the name sets, lower
+        ``depth_discovered``, register a source anchor) happens exactly as it
+        does for any repeat mention.
+
+        Additive by construction, and that is the INV-02 argument: the key is
+        only ever CONSULTED, never used to mint. A mention with no key, no
+        binding or a stale binding takes the historic path unchanged, so
+        nothing that merges today can split. A differing day, a differing
+        place, a year-only date, a missing place or a different parent pair
+        all derive a different key (or none), so conflicting birth data and
+        distinct parent pairs never merge -- exact canonical equality only,
+        never similarity and never a tolerance.
+
+        A binding is validated at read time against ``_people`` and the
+        identity index; a binding whose person was merged away (or is no
+        longer indexed) is dropped rather than served. Idempotent: a second
+        mention of the same row finds the binding and joins the same person.
+
+        One INFO ledger line records the rejoin, name-free (person id plus a
+        truncated opaque digest), so the decision is reviewable in the run log
+        without putting a name or a date in it (INV-05)."""
+        key = self._register_variant_key(
+            given, surname, variant_table, birth_date, birth_place, parent_pair,
+        )
+        if key is not None:
+            bound_id = self._register_variant_index.get(key.stable_id)
+            if bound_id is not None:
+                bound_key = (
+                    self.identity_index_key_for_person(bound_id)
+                    if bound_id in self._people
+                    else None
+                )
+                if bound_key is not None:
+                    logger.info(
+                        "[register-variant] action=rejoin "
+                        "reason=same-name-birth-date-place-parent-pair "
+                        "person=%s key=%s",
+                        bound_id,
+                        key.stable_id[:12],
+                    )
+                    return self.get_or_create_person(
+                        given, surname, variant_table, depth,
+                        identity_suffix=bound_key[2],
+                        identity_anchor=identity_anchor,
+                    )
+                self._register_variant_index.pop(key.stable_id, None)
+        person = self.get_or_create_person(
+            given, surname, variant_table, depth,
+            identity_suffix=identity_suffix,
+            identity_anchor=identity_anchor,
+        )
+        if key is not None:
+            self._register_variant_index[key.stable_id] = person.id
         return person
 
     def identity_index_snapshot(

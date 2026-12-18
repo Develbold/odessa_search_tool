@@ -160,6 +160,53 @@ def _fact_carries_no_source_document(document_url: str | None) -> bool:
     return not document_url
 
 
+def _stated_parent_pair_parts(
+    pcf: ParentChildFact,
+) -> tuple[tuple[str, str], ...]:
+    """The two parent cells ONE register row states, as name parts
+    (M097/S04, R191).
+
+    A register row names the child's father and mother in independent cells;
+    each emitted ``ParentChildFact`` carries its own side as ``parent_name``
+    and the opposite cell as ``co_parent_name``, so both facts of one row
+    yield the same pair however the cells are ordered. That symmetry is the
+    whole point: the parent-pair+birth key the two volumes of one register
+    share is built from these parts, and both sides of the row must build the
+    identical key (exactly the reason M091/S03 made the parent STATEMENT pair
+    symmetric for the parent-conflict split).
+
+    A partially-named cell contributes nothing -- the key needs two full
+    names, and half a name is absence of evidence, never a pair (INV-02).
+    """
+    parts: list[tuple[str, str]] = []
+    for cell in (pcf.parent_name, pcf.co_parent_name):
+        if not cell:
+            continue
+        given, surname = split_full_name(cell)
+        if given and surname:
+            parts.append((given, surname))
+    return tuple(parts)
+
+
+def _document_child_parent_pair(
+    names: set[tuple[str, str]] | None,
+) -> tuple[tuple[str, str], ...]:
+    """The document's stated parent pair for one child name, or ``()``.
+    (M097/S04, R191)
+
+    ``names`` is the deduped set of parent name parts this document states
+    for the child name (see ``process_search_hit``'s
+    ``document_child_parent_names``). Exactly two distinct parents is the
+    record's couple and becomes the register-variant key's parent pair;
+    zero, or more than two (several same-named children of different
+    couples in one document), is not a pair, so the mention keeps the
+    historic identity routing -- absence and ambiguity never merge
+    anything (INV-02)."""
+    if not names or len(names) != 2:
+        return ()
+    return tuple(name for name in names if name is not None)
+
+
 def _candidate_identity_birth_data(
     candidate: RelationCandidate,
 ) -> tuple[str | None, str | None]:
@@ -3549,6 +3596,17 @@ def process_search_hit(
     children_parents: dict[
         tuple[str, str], list[tuple[str, str, str | None, str | None, str | None, str | None]]
     ] = {}
+    # M097/S04 (R191): the parent names this document states for each child
+    # name, deduped -- the row-scoped pair the register-variant identity key
+    # reads when the CHILD'S OWN mention (a PersonFact) is minted. Built from
+    # both cells of every parent-child fact, so the father-side and
+    # mother-side facts of one row contribute the same two names (see
+    # ``_stated_parent_pair_parts``). Looked up only for a child name this
+    # document states exactly two parents for; zero or several names for one
+    # child name is not a pair and keeps the historic routing (INV-02).
+    document_child_parent_names: dict[
+        tuple[str, str], set[tuple[str, str]]
+    ] = {}
     parents_with_children: set[tuple[str, str]] = set()
     for pcf in extraction.parent_child_facts:
         c_given, c_surname = (
@@ -3557,6 +3615,10 @@ def process_search_hit(
         p_given, p_surname = (
             pcf.parent_explicit_parts or split_full_name(pcf.parent_name)
         )
+        if c_given and c_surname:
+            document_child_parent_names.setdefault(
+                (c_given, c_surname), set(),
+            ).update(_stated_parent_pair_parts(pcf))
         if c_given and c_surname and p_given and p_surname:
             parents_with_children.add((p_given, p_surname))
             # D074: the parent side's identity resolution reads its own row
@@ -3861,8 +3923,16 @@ def process_search_hit(
                     fact_given, fact_surname, variant_table,
                 )
             }
-        fact_person = graph.get_or_create_person(
-            fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
+        fact_person = graph.get_or_create_register_child(
+            fact_given, fact_surname, variant_table, depth + 1,
+            identity_suffix=identity_suffix,
+            birth_date=pf.birth_year,
+            birth_place=pf.birth_place,
+            parent_pair=(
+                tuple(_document_child_parent_pair(
+                    document_child_parent_names.get((fact_given, fact_surname)),
+                ))
+            ),
             identity_anchor=pf.identity_anchor,
         )
         # M060/S02 provenance guard: a fact may only describe the person its
@@ -4907,9 +4977,12 @@ def process_search_hit(
                 graph, recorded_child_spouse,
             )
         else:
-            child_person = graph.get_or_create_person(
+            child_person = graph.get_or_create_register_child(
                 child_given, child_surname, variant_table, depth + 1,
                 identity_suffix=child_identity_suffix,
+                birth_date=pcf.child_birth_year,
+                birth_place=pcf.child_birth_place,
+                parent_pair=_stated_parent_pair_parts(pcf),
                 identity_anchor=pcf.child_identity_anchor,
             )
         # M061/S03: the positive counterpart of the withhold ledger below --
@@ -7568,6 +7641,7 @@ def run_crawl(
         # (``--no-atomic-row-attribution`` -> ``False`` restores the pre-M097
         # linking of the mixed-row shape exactly). See config.CrawlConfig.
         atomic_row_attribution=config.atomic_row_attribution,
+        register_variant_dedup=config.register_variant_dedup,
     )
     # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
     # one run's count starts here and the single summary line at the end of

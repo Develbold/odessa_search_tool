@@ -48,6 +48,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from typing import Iterable
 from functools import lru_cache
 
 from .normalization import (
@@ -56,11 +57,14 @@ from .normalization import (
     normalize_place,
     person_identity_key,
 )
+from .sanity import parse_date
 
 __all__ = [
     "PersonIdentityKey",
+    "RegisterVariantIdentityKey",
     "canonical_identity_datum",
     "identity_key",
+    "register_variant_identity_key",
     "stable_person_id",
 ]
 
@@ -68,6 +72,12 @@ __all__ = [
 #: meaning of the canonical parts changes -- a bump deliberately re-mints
 #: every stable id (and therefore invalidates every cross-crawl binding).
 _IDENTITY_PAYLOAD_VERSION = "person-identity-v1"
+
+#: Version tag for the register-variant (parent-pair+birth) key below.  A
+#: separate tag from the stable-id payload because the two ids answer
+#: different questions and may change independently; a bump re-mints every
+#: register-variant binding, which is why it is deliberate.
+_REGISTER_VARIANT_PAYLOAD_VERSION = "register-variant-v1"
 
 #: The machinery's own year reader, pinned from ``graph._extract_year``:
 #: one 3-4 digit run out of any date text.  Deliberately identical, so a
@@ -243,3 +253,178 @@ def stable_person_id(
         death_place=death_place,
         variant_table=variant_table,
     ).stable_id
+
+
+@dataclass(frozen=True)
+class RegisterVariantIdentityKey:
+    """The one-child key two register volumes can agree on (M097/S04, R191).
+
+    Two register volumes transcribe the same child.  Each row states the
+    same name, the same **full** birth date (year, month and day), the
+    same birth place and the same two parent names -- but the identity
+    suffix the engine mints for such a row is document-local (a volume
+    whose same-named rows are not separable keys the child on its parent
+    pair; a volume with one row of that name keys it on a birth-year
+    collision suffix, or on nothing at all), so the SAME child is minted
+    twice.  When one of the two rows' edges is then refused by an
+    ordinary gate, the second identity keeps only the other parent and
+    exports as a half family beside the child's real one.
+
+    This key is that missing cross-document agreement, and nothing more:
+    exact canonical equality of the record's OWN stated fields --
+
+    - the INV-02 name key (:func:`normalization.person_identity_key`,
+      variant table and exact match only, never edit distance),
+    - the stated birth date, which must be a FULL date (a year-only or
+      month-only statement is the twin-ambiguous shape and is not a key),
+    - the stated birth place, folded through
+      :func:`normalization.normalize_place` (the same canonical form
+      identity suffixes use),
+    - the record's own two parent cells, each canonicalized through the
+      same name key and stored sorted, so the father-side and
+      mother-side facts of one row build the identical key.
+
+    Every part is required: a missing date component, a missing place or
+    a second parent that does not resolve leaves the mention without a
+    key at all, so partial evidence never merges anything (INV-02's
+    conservative side).
+
+    Residual limit, stated rather than hidden: two same-named children
+    of one couple recorded with the identical full birth date and place
+    (conceivable only as twins sharing a name) produce the same key.  That
+    is the same identical-content reading the sanctioned cross-document
+    row merge and the content stable id already make; the alternative --
+    splitting one transcribed-twice child on a source-noise difference --
+    is the defect this key exists to fix.
+    """
+
+    given: str
+    surname: str
+    birth_date: str
+    birth_place: str
+    parent_one: str
+    parent_two: str
+
+    @property
+    def name_key(self) -> tuple[str, str]:
+        """The INV-02 ``(given, surname)`` key, before disambiguation."""
+        return (self.given, self.surname)
+
+    def payload(self) -> str:
+        """The exact digest input: NUL-joined, positional, version-tagged.
+
+        Same encoding contract as :meth:`PersonIdentityKey.payload` --
+        normalization strips every character but letters/digits/space, so
+        a NUL can never occur inside a part.
+        """
+        return "\x00".join(
+            (
+                _REGISTER_VARIANT_PAYLOAD_VERSION,
+                self.given,
+                self.surname,
+                self.birth_date,
+                self.birth_place,
+                self.parent_one,
+                self.parent_two,
+            )
+        )
+
+    @property
+    def stable_id(self) -> str:
+        """The full sha1 hex digest of :meth:`payload` (40 lowercase chars).
+
+        Opaque on purpose: it is a routing handle, never displayed, and
+        it carries no name or date text into a log line (INV-05).
+        """
+        return hashlib.sha1(self.payload().encode("utf-8")).hexdigest()
+
+
+def _canonical_full_date(value: str | None) -> str | None:
+    """A stated birth date in the key's one canonical form, or None.
+
+    Requires the machinery's own reader (:func:`sanity.parse_date`) to see
+    year, month AND day: a bare year or a month+year statement is not the
+    full date this key needs, and the missing component is absence of
+    evidence rather than a match on the present ones.  Rendered ISO-style
+    (zero-padded) so the digest is a pure function of the date value and
+    never of how the source spelled it ("5 May 1888" vs "05 May 1888").
+    """
+    parsed = parse_date(value)
+    if parsed is None or parsed.month is None or parsed.day is None:
+        return None
+    return f"{parsed.year:04d}-{parsed.month:02d}-{parsed.day:02d}"
+
+
+def _canonical_parent_key(
+    given: str | None, surname: str | None, table: VariantTable,
+) -> str | None:
+    """One parent cell as the key's canonical ``"given surname"`` form.
+
+    Canonicalized through the same INV-02 name key the child's own name
+    goes through, so a curated variant spelling of a parent folds exactly
+    as it does everywhere else in the machinery.  A partially-named cell
+    (either part missing) is not a matchable identity (D-08) and so is not
+    a parent the key can use.
+    """
+    if not given or not surname:
+        return None
+    key = person_identity_key(given, surname, table)
+    if not key.is_matchable:
+        return None
+    return f"{key.given} {key.surname}"
+
+
+def register_variant_identity_key(
+    given: str,
+    surname: str,
+    *,
+    birth_date: str | None = None,
+    birth_place: str | None = None,
+    parent_pair: Iterable[tuple[str, str]] = (),
+    variant_table: VariantTable | None = None,
+) -> RegisterVariantIdentityKey | None:
+    """Derive the parent-pair+birth key for one register row's child, or None.
+
+    ``parent_pair`` is the record's own two parent cells as
+    ``(given, surname)`` part pairs (the father cell and the mother cell,
+    in either order -- the key sorts them).  The key exists only when
+    every part is complete: a matchable child name, a full stated birth
+    date, a stated birth place and exactly two distinct matchable parent
+    names.  Anything less returns None, which every caller reads as "no
+    key" -- the historic identity routing then stands untouched, because
+    absence of evidence must never merge two people (INV-02).
+
+    Pure: the result depends only on the arguments plus the shipped
+    variant data (pass an explicit table to vary it), so the same row
+    read by two documents -- or by the same document under two subjects
+    (INV-01) -- derives the identical key.
+    """
+    table = _shipped_variant_table() if variant_table is None else variant_table
+    name = person_identity_key(given, surname, table)
+    if not name.is_matchable:
+        return None
+    date = _canonical_full_date(birth_date)
+    if date is None:
+        return None
+    place = normalize_place(birth_place) if birth_place else None
+    if not place:
+        return None
+    parents = {
+        parent
+        for parent in (
+            _canonical_parent_key(parent_given, parent_surname, table)
+            for parent_given, parent_surname in parent_pair
+        )
+        if parent is not None
+    }
+    if len(parents) != 2:
+        return None
+    parent_one, parent_two = sorted(parents)
+    return RegisterVariantIdentityKey(
+        given=name.given,
+        surname=name.surname,
+        birth_date=date,
+        birth_place=place,
+        parent_one=parent_one,
+        parent_two=parent_two,
+    )

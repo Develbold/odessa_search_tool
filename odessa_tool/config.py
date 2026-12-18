@@ -509,6 +509,29 @@ class CrawlConfig:
     # one setting. See README.md.
     atomic_row_attribution: bool = True
 
+    # M097/S04 (R191): the register-variant (parent-pair+birth) identity
+    # key's field rollback. Two register volumes transcribe the same child;
+    # each row states the same name, the same FULL birth date, the same birth
+    # place and the same two parent names, but the identity suffix the engine
+    # mints is document-local (one volume keys the child on its parent pair,
+    # another on a birth-year collision suffix, or on nothing), so the SAME
+    # child becomes two identities. When one row's parent edge is refused by
+    # an ordinary gate, the second identity keeps only the other parent and
+    # exports as the mother-only half family the report shows beside the
+    # child's real family. With this on (the default) a child mention joins
+    # an identity already minted in this run whose stated content is exactly
+    # the same -- name key, full date, place and parent pair -- so the family
+    # stays one. Exact canonical equality only, and only every-part-complete
+    # rows derive a key at all, so a differing day, a differing place, a
+    # year-only date or a different parent pair never merge (INV-02). It is
+    # default-ON, so it needs a field rollback like ``--strategy bfs`` and
+    # ``--no-atomic-row-attribution``: ``False`` restores the pre-M097
+    # routing exactly (every mention mints or joins on its own document-local
+    # suffix). The flag travels on the graph
+    # (``PersonGraph.register_variant_dedup``) because the identity index
+    # lives there. See README.md.
+    register_variant_dedup: bool = True
+
     # M066/S03/T02: the review-verdict sidecar re-anchor hook's field
     # rollback.  After this run's review export is written, the sidecar that
     # belongs to the same export base is re-anchored onto the fresh export's

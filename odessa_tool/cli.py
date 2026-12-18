@@ -296,6 +296,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "restores the pre-M097 linking of the mixed-row shape exactly",
     )
     parser.add_argument(
+        "--no-register-variant-dedup", action="store_false",
+        dest="register_variant_dedup", default=True,
+        help="Do not rejoin two register volumes' transcriptions of one child "
+             "(default: rejoin). When a row states the same name, the same full "
+             "birth date, the same birth place and the same two parent names as "
+             "a child identity already minted in this run, the mention joins "
+             "that identity instead of minting a second one under its own "
+             "document-local suffix -- so a child transcribed twice keeps ONE "
+             "family instead of a full family plus a mother-only half family. "
+             "Exact canonical equality only: a differing day, a differing "
+             "place, a year-only date or a different parent pair never merge. "
+             "Turning this off restores the pre-M097 routing exactly",
+    )
+    parser.add_argument(
         "--no-day-level-birth-tolerance", action="store_false",
         dest="day_level_birth_tolerance", default=True,
         help="Do not tolerate a same-year day/month birth difference when "
@@ -807,6 +821,7 @@ def main(argv: list[str] | None = None) -> int:
         ambiguous_parent_spouse_guard=args.ambiguous_parent_spouse_guard,
         cross_row_family_guard=args.cross_row_family_guard,
         atomic_row_attribution=args.atomic_row_attribution,
+        register_variant_dedup=args.register_variant_dedup,
         residual_same_statement_merge=args.residual_same_statement_merge,
         day_level_birth_tolerance=args.day_level_birth_tolerance,
         verdict_migration=args.verdict_migration,
