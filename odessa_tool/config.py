@@ -469,6 +469,26 @@ class CrawlConfig:
     # every resolve call reads one setting. See README.md.
     ambiguous_parent_spouse_guard: bool = True
 
+    # M097/S02 (R189): the cross-row family grouping guard's field rollback.
+    # A register row states a child and its parents in independent cells, and
+    # a family sheet states the couple once for its block. When the crawl
+    # reaches one child through two DIFFERENT rows -- one row's father cell,
+    # another row's mother cell -- the graph holds a father edge and a mother
+    # edge whose source rows never state that pair together, and
+    # ``PersonGraph.families()`` used to union every recorded parent into one
+    # inferred FAM (the cross-row "frankenstein" couple). The guard groups a
+    # child's parents by the source scope their edges were quoted from (one
+    # register row, or one family-sheet block) and by recorded spouse pairs:
+    # two parents from different scopes are never paired unless the graph
+    # already records their marriage. Each row's own parent keeps its own
+    # family; both Person nodes and both parent-child edges survive (INV-03).
+    # It is default-ON, so it needs a field rollback like ``--strategy bfs``
+    # and ``--no-ambiguous-parent-spouse-guard``: ``False`` restores the
+    # pre-M097 union of every recorded parent exactly. The flag travels on the
+    # graph (``PersonGraph.cross_row_family_guard``) because ``families()`` is
+    # where the grouping happens. See README.md.
+    cross_row_family_guard: bool = True
+
     # M066/S03/T02: the review-verdict sidecar re-anchor hook's field
     # rollback.  After this run's review export is written, the sidecar that
     # belongs to the same export base is re-anchored onto the fresh export's

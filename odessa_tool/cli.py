@@ -269,6 +269,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "pre-M097 linking exactly",
     )
     parser.add_argument(
+        "--no-cross-row-family-guard", action="store_false",
+        dest="cross_row_family_guard", default=True,
+        help="Do not refuse a cross-row father/mother pairing in the exported "
+             "families (default: refuse). A family may connect a father cell "
+             "and a mother cell only when they co-occur in the same register "
+             "row or family-sheet block, or the graph already records their "
+             "marriage. Two parents reached through different rows are never "
+             "paired merely because one child carries an edge from each; each "
+             "row's own parent keeps its own family, both Person nodes and both "
+             "edges surviving. Turning this off restores the pre-M097 union of "
+             "every recorded parent exactly",
+    )
+    parser.add_argument(
         "--no-day-level-birth-tolerance", action="store_false",
         dest="day_level_birth_tolerance", default=True,
         help="Do not tolerate a same-year day/month birth difference when "
@@ -778,6 +791,7 @@ def main(argv: list[str] | None = None) -> int:
         agreeing_suffix_rejoin=args.agreeing_suffix_rejoin,
         spouse_generation_conflict_guard=args.spouse_generation_conflict_guard,
         ambiguous_parent_spouse_guard=args.ambiguous_parent_spouse_guard,
+        cross_row_family_guard=args.cross_row_family_guard,
         residual_same_statement_merge=args.residual_same_statement_merge,
         day_level_birth_tolerance=args.day_level_birth_tolerance,
         verdict_migration=args.verdict_migration,

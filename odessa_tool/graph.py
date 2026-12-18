@@ -1162,6 +1162,7 @@ class PersonGraph:
         agreeing_suffix_rejoin: bool = True,
         spouse_generation_conflict_guard: bool = True,
         ambiguous_parent_spouse_guard: bool = True,
+        cross_row_family_guard: bool = True,
     ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
@@ -1215,13 +1216,26 @@ class PersonGraph:
         edge and the row's spouse pair, keeping both Person nodes with an
         INV-03 note; with it False the pre-M097 linking is restored exactly.
         The predicate lives in ``crawl.py``; this flag is the one setting
-        both the record-time and the register mother-cell site read."""
+        both the record-time and the register mother-cell site read.
+
+        ``cross_row_family_guard`` is the M097/S02 (R189) cross-row family
+        grouping guard's field rollback (see ``config.CrawlConfig``): with it
+        True (the default) ``families()`` may put two recorded parents of one
+        child in the same inferred family only when the parent-child edges
+        that name them were stated in the same source scope (one register row,
+        or one family-sheet block) or the two people are already a recorded
+        spouse pair. A father cell from one row and a mother cell from another
+        are never paired merely because a child carries an edge from each;
+        each row's own parent keeps its own family, both nodes and both edges
+        surviving (INV-03). With it False the pre-M097 union of every recorded
+        parent is restored exactly."""
         self.exact_suffix_identity_route = exact_suffix_identity_route
         self.source_less_mint_guard = source_less_mint_guard
         self.parent_statement_identity_guard = parent_statement_identity_guard
         self.agreeing_suffix_rejoin = agreeing_suffix_rejoin
         self.spouse_generation_conflict_guard = spouse_generation_conflict_guard
         self.ambiguous_parent_spouse_guard = ambiguous_parent_spouse_guard
+        self.cross_row_family_guard = cross_row_family_guard
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
@@ -4123,13 +4137,82 @@ class PersonGraph:
             return {root_id}
         return set(nx.node_connected_component(self.g.to_undirected(as_view=True), root_id))
 
+    def _family_parent_groups(
+        self,
+        parent_edges: list[tuple[str, str | None]],
+        spouse_pairs: dict[frozenset[str], float],
+    ) -> list[set[str]]:
+        """The parent sets one child may appear under in ``families()``.
+
+        M097/S02 (R189): an inferred family may only connect a father cell and
+        a mother cell that co-occur in the same source scope -- one register
+        row, or one family-sheet block -- or that the graph already records as
+        spouses. ``parent_edges`` carries each recorded parent of this child
+        with the scope its edge was quoted from; a child reached through two
+        different rows therefore yields one group per row instead of one
+        union, so no FAM pairs the row-A father with the row-B mother.
+
+        Fail-open boundaries: a single parent, a child whose parents all share
+        one scope (the ordinary same-row/same-sheet shape), and a child with
+        any edge that carries no scope at all (no row identity -- absence of a
+        second scope is not evidence of a different row) keep the pre-M097
+        single group. With ``cross_row_family_guard`` False the pre-M097 union
+        is restored exactly.
+        """
+        parent_ids = {parent_id for parent_id, _ in parent_edges}
+        if (
+            not self.cross_row_family_guard
+            or len(parent_ids) < 2
+            or any(scope is None for _, scope in parent_edges)
+        ):
+            return [set(parent_ids)]
+
+        # Union parents quoted from the same scope, and parents the graph
+        # already records as spouses. The marriage is independent evidence of
+        # the pair, so the cross-row rule must not dissolve a recorded couple
+        # whose two parent edges simply arrived from different documents.
+        by_scope: dict[str, set[str]] = {}
+        for parent_id, scope in parent_edges:
+            # ``scope`` is non-None here (guarded above); ``or ""`` keeps the
+            # loop total without a production assert.
+            by_scope.setdefault(scope or "", set()).add(parent_id)
+
+        order = sorted(parent_ids, key=lambda pid: int(pid[1:]))
+        index = {pid: i for i, pid in enumerate(order)}
+        uf = list(range(len(order)))
+
+        def find(x: int) -> int:
+            while uf[x] != x:
+                uf[x] = uf[uf[x]]
+                x = uf[x]
+            return x
+
+        def union(a: int, b: int) -> None:
+            root_a, root_b = find(a), find(b)
+            if root_a != root_b:
+                uf[root_b] = root_a
+
+        for scope_parents in by_scope.values():
+            scope_order = sorted(scope_parents, key=lambda pid: int(pid[1:]))
+            for other in scope_order[1:]:
+                union(index[scope_order[0]], index[other])
+        for i, first in enumerate(order):
+            for second in order[i + 1:]:
+                if frozenset({first, second}) in spouse_pairs:
+                    union(index[first], index[second])
+
+        groups: dict[int, set[str]] = {}
+        for parent_id in order:
+            groups.setdefault(find(index[parent_id]), set()).add(parent_id)
+        return list(groups.values())
+
     def families(self, min_confidence: float = 0.0) -> list[FamilyGroup]:
         """Derive FAM-shaped groups from spouse and parent-child edges at
         or above ``min_confidence``. Single-parent and childless-couple
         groups are valid; sibling-only relationships (no shared parent)
         cannot become a structural FAM and are left to NOTE cross-refs."""
         spouse_pairs: dict[frozenset[str], float] = {}
-        parent_child: list[tuple[str, str, float]] = []
+        parent_child: list[tuple[str, str, float, str | None]] = []
 
         for rel in self.relationships():
             if rel.confidence < min_confidence:
@@ -4138,7 +4221,18 @@ class PersonGraph:
                 key = frozenset({rel.person_a, rel.person_b})
                 spouse_pairs[key] = max(spouse_pairs.get(key, 0.0), rel.confidence)
             elif rel.type == "parent-child":
-                parent_child.append((rel.person_a, rel.person_b, rel.confidence))
+                # The source scope (register row / family-sheet block) the
+                # edge was quoted from. Two parent edges of one child share it
+                # only when one row states both cells; the M097/S02 cross-row
+                # guard below reads it to refuse pairing cells from different
+                # rows. The row's own text IS its identity here -- the same
+                # text restated by another document states the same row, and
+                # an empty snippet is an honest gap, never a scope.
+                snippet = rel.evidence.snippet_text
+                scope = snippet if snippet else None
+                parent_child.append(
+                    (rel.person_a, rel.person_b, rel.confidence, scope)
+                )
 
         groups: dict[frozenset[str], FamilyGroup] = {}
         next_fam_id = 1
@@ -4157,24 +4251,29 @@ class PersonGraph:
         for pair_key, confidence in spouse_pairs.items():
             group_for(pair_key, confidence)
 
-        # index children by their set of known parents
-        parent_sets: dict[str, set[str]] = {}
-        for parent_id, child_id, confidence in parent_child:
-            parent_sets.setdefault(child_id, set()).add(parent_id)
+        # index children by their set of known parents, keeping each parent
+        # edge's source scope for the M097/S02 cross-row grouping rule.
+        parent_edges: dict[str, list[tuple[str, str | None]]] = {}
+        child_confidence: dict[tuple[str, str], float] = {}
+        for parent_id, child_id, confidence, scope in parent_child:
+            parent_edges.setdefault(child_id, []).append((parent_id, scope))
+            previous = child_confidence.get((parent_id, child_id))
+            if previous is None or confidence > previous:
+                child_confidence[(parent_id, child_id)] = confidence
 
-        child_confidence: dict[tuple[str, str], float] = {
-            (p, c): conf for p, c, conf in parent_child
-        }
-
-        for child_id, parents in parent_sets.items():
-            key = frozenset(parents)
-            confs = [child_confidence[(p, child_id)] for p in parents]
-            note = None
-            if len(parents) == 2 and key not in spouse_pairs:
-                note = "inferred family grouping: no direct spousal evidence between parents"
-            group = group_for(key, min(confs), note=note)
-            if child_id not in group.child_ids:
-                group.child_ids.append(child_id)
+        for child_id, edges in parent_edges.items():
+            for parents in self._family_parent_groups(edges, spouse_pairs):
+                key = frozenset(parents)
+                confs = [child_confidence[(p, child_id)] for p in parents]
+                note = None
+                if len(parents) == 2 and key not in spouse_pairs:
+                    note = (
+                        "inferred family grouping: no direct spousal evidence "
+                        "between parents"
+                    )
+                group = group_for(key, min(confs), note=note)
+                if child_id not in group.child_ids:
+                    group.child_ids.append(child_id)
 
         # assign husb/wife/single-parent slots
         for key, group in groups.items():

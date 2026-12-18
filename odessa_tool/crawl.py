@@ -7464,6 +7464,11 @@ def run_crawl(
         # (``--no-ambiguous-parent-spouse-guard`` -> ``False`` restores the
         # pre-M097 linking exactly). See config.CrawlConfig.
         ambiguous_parent_spouse_guard=config.ambiguous_parent_spouse_guard,
+        # M097/S02 (R189): the cross-row family grouping guard is a graph
+        # setting too, because ``families()`` is where the grouping happens
+        # (``--no-cross-row-family-guard`` -> ``False`` restores the pre-M097
+        # union of every recorded parent exactly). See config.CrawlConfig.
+        cross_row_family_guard=config.cross_row_family_guard,
     )
     # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
     # one run's count starts here and the single summary line at the end of
