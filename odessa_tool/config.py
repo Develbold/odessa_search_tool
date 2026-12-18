@@ -489,6 +489,26 @@ class CrawlConfig:
     # where the grouping happens. See README.md.
     cross_row_family_guard: bool = True
 
+    # M097/S03 (R190): the atomic per-row fact attribution guard's field
+    # rollback. When several same-named rows resolve onto one identity, the
+    # birth date and the parent identities must come from the same row(s). A
+    # parent-child row that states NO birth data for the child, while the
+    # child identity is dated by a DIFFERENT row, cannot prove its parents
+    # belong to the same person; when the row also names its parent only by
+    # name (no parent birth data of its own), the cell can only resolve to a
+    # same-named stranger -- or mint a fresh one -- so the guard refuses the
+    # parent-child edge: the child keeps the date it was given, an INV-03 note
+    # explains the refusal, both Person nodes stay, and nothing is exported as
+    # a family. A row that states the child's own birth data is atomic by
+    # itself (the ordinary gates own it), and a child no other row dated has
+    # no date to mix -- absence of evidence is never a refusal. It is
+    # default-ON, so it needs a field rollback like ``--strategy bfs`` and
+    # ``--no-cross-row-family-guard``: ``False`` restores the pre-M097 linking
+    # of the mixed-row shape exactly. The flag travels on the graph
+    # (``PersonGraph.atomic_row_attribution``) so the record-time site reads
+    # one setting. See README.md.
+    atomic_row_attribution: bool = True
+
     # M066/S03/T02: the review-verdict sidecar re-anchor hook's field
     # rollback.  After this run's review export is written, the sidecar that
     # belongs to the same export base is re-anchored onto the fresh export's

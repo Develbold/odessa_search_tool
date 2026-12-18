@@ -1163,6 +1163,7 @@ class PersonGraph:
         spouse_generation_conflict_guard: bool = True,
         ambiguous_parent_spouse_guard: bool = True,
         cross_row_family_guard: bool = True,
+        atomic_row_attribution: bool = True,
     ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
@@ -1228,7 +1229,19 @@ class PersonGraph:
         are never paired merely because a child carries an edge from each;
         each row's own parent keeps its own family, both nodes and both edges
         surviving (INV-03). With it False the pre-M097 union of every recorded
-        parent is restored exactly."""
+        parent is restored exactly.
+
+        ``atomic_row_attribution`` is the M097/S03 (R190) per-row attribution
+        guard's field rollback (see ``config.CrawlConfig``): with it True (the
+        default) the crawl refuses a parent-child edge whose row states no
+        birth data for the child while the child identity is dated by a
+        DIFFERENT row and the row names its parent only by name -- the birth
+        date and the parent identities never come from different rows. The
+        child keeps its date and an INV-03 note, both Person nodes stay, and
+        no edge (and therefore no exported family) is recorded. With it False
+        the pre-M097 linking of that mixed-row shape is restored exactly. The
+        predicate lives in ``crawl.py``; this flag is the one setting the
+        parent-child record-time site reads."""
         self.exact_suffix_identity_route = exact_suffix_identity_route
         self.source_less_mint_guard = source_less_mint_guard
         self.parent_statement_identity_guard = parent_statement_identity_guard
@@ -1236,6 +1249,7 @@ class PersonGraph:
         self.spouse_generation_conflict_guard = spouse_generation_conflict_guard
         self.ambiguous_parent_spouse_guard = ambiguous_parent_spouse_guard
         self.cross_row_family_guard = cross_row_family_guard
+        self.atomic_row_attribution = atomic_row_attribution
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}

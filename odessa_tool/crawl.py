@@ -14,7 +14,9 @@ from pathlib import Path
 from . import presence, sanity
 from .candidate_facts import CandidateStore
 from .config import CrawlConfig
-from .extraction import MarriageFact, extract_relatives, split_full_name
+from .extraction import (
+    MarriageFact, ParentChildFact, extract_relatives, split_full_name,
+)
 from .graph import (
     MAX_DISTINCT_SPOUSES,
     MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS,
@@ -105,6 +107,16 @@ MOTHER_WITHHOLD_UNRECONCILED = "mother-cell-unreconciled"
 # reason code plus the two person ids (INV-05: never a name, place or
 # document text).
 PARENT_SPOUSE_WITHHOLD_CONTRADICTED = "name-only-cell-contradicted-by-row"
+
+# M097/S03 (R190): the atomic per-row fact attribution vocabulary. When
+# several same-named rows resolve onto one identity, a parent-child row that
+# states NO birth data for the child while the identity is dated by a
+# DIFFERENT row cannot prove its parents belong to the same person -- and a
+# name-only parent cell can only resolve to a same-named stranger or mint a
+# fresh one. The row's parent edge is therefore refused. One name-free DEBUG
+# ledger line per refused edge carries this reason code plus the two person
+# ids (INV-05: never a name, place or document text).
+ATOMIC_ROW_WITHHOLD_MIXED_ROW = "birth-date-and-parents-from-different-rows"
 
 # Second-family vocabulary (M060/S04 T02). A register row can name a couple
 # the recorded father's own surname covers but his recorded wife's does not
@@ -1836,6 +1848,69 @@ def _ambiguous_parent_cell_contradiction(
         f"birth data for that cell, so the row's own child data (b. "
         f"{row_child_birth_year}) contradicts that identity's recorded data: "
         f"{violation.reason}"
+    )
+
+
+def _mixed_row_fact_attribution(
+    graph: PersonGraph,
+    pcf: ParentChildFact,
+    child: Person,
+) -> str | None:
+    """The R190 reason this row's parents cannot be attributed to ``child``,
+    or None (M097/S03).
+
+    Fact attribution is atomic per row: when several same-named rows resolve
+    onto one identity, a row may supply parent identities only when that same
+    row also states the child's own birth data, or when no OTHER row dated the
+    identity at all. Otherwise the identity's birth date comes from one row
+    while this row would supply its parents -- the mixed-attribution shape the
+    demo forbids. A parent cell that states no birth data of its own then
+    cannot choose the right same-named parent: it resolves to a stranger, or
+    mints a fresh placeholder. The caller refuses the edge and writes the
+    INV-03 note; the child keeps the date it was given.
+
+    Deliberately narrow, absence of evidence is never a refusal: a row that
+    states the child's own birth data is atomic by itself (the ordinary gates
+    own it); a data-backed parent cell is the corroborated path, never a
+    bare-name guess; an identity no row dated (no birth provenance) has no
+    date to mix; and a row carrying no comparable row text is an honest gap.
+    The guard's field rollback (``graph.atomic_row_attribution``) makes the
+    predicate always return None, restoring the pre-M097 linking exactly."""
+    if not graph.atomic_row_attribution:
+        return None
+    if pcf.child_birth_year or pcf.child_birth_place:
+        # The row states the child's own birth data: the date and the
+        # parents both come from this row, so the attribution is atomic.
+        return None
+    if pcf.parent_birth_year or pcf.parent_birth_place:
+        # A parent cell with its own birth data is the ordinary,
+        # corroborated resolution -- never a bare-name guess.
+        return None
+    # Which row supplied the child identity's recorded birth data? The
+    # winning-value citation is the same FactSource the export cites; a
+    # source-less or text-less citation is an honest gap, never evidence of
+    # a different row.
+    source = (
+        child.fact_provenance.get("birth_year")
+        or child.fact_provenance.get("birth_place")
+    )
+    if source is None or not source.document_url or not source.evidence_text:
+        return None
+    row_text = pcf.child_evidence_text or pcf.evidence_snippet
+    if not row_text:
+        return None
+    if (
+        source.document_url == pcf.document_url
+        and " ".join(source.evidence_text.split())
+        == " ".join(row_text.split())
+    ):
+        # This very row stated the date: nothing is mixed.
+        return None
+    return (
+        f"the child {child.display_name()} is dated by a different row "
+        f"({source.document_url}), and this row states no birth data for the "
+        "child and names the parent only by name, so the birth date and the "
+        "parent identities cannot come from one row"
     )
 
 
@@ -5072,6 +5147,24 @@ def process_search_hit(
             )
             if ambiguous_cell_reason is not None:
                 violation = sanity.SanityViolation(ambiguous_cell_reason)
+        # M097/S03 (R190): atomic per-row fact attribution. When the child
+        # identity is dated by a DIFFERENT row and this row states no birth
+        # data for the child (and names the parent only by name), the row
+        # cannot prove its parents belong to the person that date describes.
+        # Refuse the edge -- the child keeps its date and the INV-03 note,
+        # both Person nodes stay (INV-03). One name-free ledger line records
+        # the decision.
+        if violation is None:
+            mixed_row_reason = _mixed_row_fact_attribution(
+                graph, pcf, child_person,
+            )
+            if mixed_row_reason is not None:
+                violation = sanity.SanityViolation(mixed_row_reason)
+                logger.debug(
+                    "[atomic-row] action=withhold reason=%s child=%s parent=%s",
+                    ATOMIC_ROW_WITHHOLD_MIXED_ROW,
+                    child_person.id, parent_person.id,
+                )
         # M042/S05 (B1): a same-named woman across two marriages. When this
         # parent's recorded marriage to the child's other recorded parent
         # began years after the child's birth, and the same parent has an
@@ -7469,6 +7562,12 @@ def run_crawl(
         # (``--no-cross-row-family-guard`` -> ``False`` restores the pre-M097
         # union of every recorded parent exactly). See config.CrawlConfig.
         cross_row_family_guard=config.cross_row_family_guard,
+        # M097/S03 (R190): the atomic per-row fact attribution guard is a
+        # graph setting too, so its field rollback travels with the graph the
+        # parent-child record-time site reads
+        # (``--no-atomic-row-attribution`` -> ``False`` restores the pre-M097
+        # linking of the mixed-row shape exactly). See config.CrawlConfig.
+        atomic_row_attribution=config.atomic_row_attribution,
     )
     # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
     # one run's count starts here and the single summary line at the end of

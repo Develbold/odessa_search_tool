@@ -282,6 +282,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "every recorded parent exactly",
     )
     parser.add_argument(
+        "--no-atomic-row-attribution", action="store_false",
+        dest="atomic_row_attribution", default=True,
+        help="Do not refuse a parent-child edge whose row states no birth data "
+             "for the child while the child identity is dated by a different "
+             "row and the row names its parent only by name (default: refuse). "
+             "Such a row cannot prove its parents belong to the person the "
+             "other row dated, so it would parent one row's child from "
+             "another row's cells; the guard records no edge, keeps both "
+             "Person nodes with an INV-03 note, and leaves the child's date "
+             "intact. A row that states the child's own birth data, and a "
+             "child no other row dated, are untouched. Turning this off "
+             "restores the pre-M097 linking of the mixed-row shape exactly",
+    )
+    parser.add_argument(
         "--no-day-level-birth-tolerance", action="store_false",
         dest="day_level_birth_tolerance", default=True,
         help="Do not tolerate a same-year day/month birth difference when "
@@ -792,6 +806,7 @@ def main(argv: list[str] | None = None) -> int:
         spouse_generation_conflict_guard=args.spouse_generation_conflict_guard,
         ambiguous_parent_spouse_guard=args.ambiguous_parent_spouse_guard,
         cross_row_family_guard=args.cross_row_family_guard,
+        atomic_row_attribution=args.atomic_row_attribution,
         residual_same_statement_merge=args.residual_same_statement_merge,
         day_level_birth_tolerance=args.day_level_birth_tolerance,
         verdict_migration=args.verdict_migration,
