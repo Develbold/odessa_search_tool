@@ -54,6 +54,7 @@ from .sanity import (
     MAX_POSTHUMOUS_BIRTH_YEARS,
     MIN_MARRIAGE_AGE_YEARS,
     MIN_PARENT_CHILD_GAP_YEARS,
+    check_birth_after_children,
     check_parent_child,
     death_date_precedes_birth_date,
     parse_date,
@@ -5706,6 +5707,12 @@ class PersonGraph:
            child's birth, or whose child's birth predates the parent's other
            recorded children by more than a plausible maximum (INV-03: edge
            rejected, both people kept);
+        11a. withhold a stated BIRTH that its own dated children prove false
+           (M097/S05): the birth is stated once, every dated child's birth
+           year is strictly earlier, and those children's winning birth
+           statements cite at least two independent documents -- the FACT is
+           rejected, so the correct child edges survive (INV-03) instead of
+           being withheld on the impossible birth;
         12. note each same-name pair the duplicate merge (sub-pass 4) leaves
            split because one side states a vital datum the other lacks -- an
            INV-03 note on both nodes naming the field labels only, plus one
@@ -5846,6 +5853,12 @@ class PersonGraph:
         # does not depend on document or edge order.
         self._retract_same_date_death_as_marriage(changes, log)
         self._retract_death_contradicted_by_family(changes, log)
+        # M097/S05: the same contradiction on the BIRTH side. A stated birth
+        # that follows every dated child's birth makes every child edge
+        # impossible, so withhold the fact BEFORE the chronological pass
+        # rejects those (correct) edges on it, and before the deferred-claim
+        # restore judges a claim the crawl refused on that same birth.
+        self._retract_birth_contradicted_by_children(changes, log)
         # M081/S03 terminal half of the same repair: a parent-child claim the
         # crawl refused only on the (now retracted or contested) death is
         # restored before the chronological pass, whose birth/death
@@ -5886,6 +5899,11 @@ class PersonGraph:
         self._withhold_same_sex_spouse_edges(changes, log)
         self._withhold_impossible_marriages(changes, log)
         self._withhold_death_before_birth_deaths(changes, log)
+        # M097/S05 terminal re-check of the birth-side contradiction: the
+        # same duplicate merge can move a garbage birth onto an identity that
+        # now holds dated children, and it must be withheld BEFORE the
+        # chronological re-check below rejects those edges on it. Idempotent.
+        self._retract_birth_contradicted_by_children(changes, log)
         # The chronological parent-child re-check also belongs in the
         # terminal cluster: the final duplicate merge can move a
         # birth-dated adult's edges onto a same-named infant identity (or
@@ -6351,6 +6369,36 @@ class PersonGraph:
             if not note.startswith("Sources disagree on death")
         ]
         return str(death.year)
+
+    def _withhold_birth_facts(self, person_id: str) -> str | None:
+        """Remove a birth the person provably cannot have, keeping the person
+        (INV-03's shape: the check rejects the fact, never the person).
+
+        Returns the stated birth year as the ledger/note value, or ``None``
+        when there was nothing to remove. Provenance and the birth-year tally
+        go with the fact: a value no longer on the Person must not keep a
+        citation that would make the review index show a fact the export does
+        not carry. The place goes with it, exactly as the death withholder
+        keeps a death's place beside its year -- both cells are one statement
+        of one event. A birth-disagreement note describes a fact that is no
+        longer here, so it goes too."""
+        person = self._people[person_id]
+        birth = parse_date(person.birth_year)
+        if birth is None:
+            return None
+        for field in ("birth_year", "birth_place"):
+            person._forget_statements(field)
+            person.fact_provenance.pop(field, None)
+        tallies = self._date_tallies.get(person_id)
+        if tallies is not None:
+            tallies.pop("birth_year", None)
+            if not tallies:
+                self._date_tallies.pop(person_id, None)
+        person.notes = [
+            note for note in person.notes
+            if not note.startswith("Sources disagree on birth")
+        ]
+        return str(birth.year)
 
     def _withhold_death_before_birth(
         self, person_id: str,
@@ -11165,6 +11213,116 @@ class PersonGraph:
                 related_ids=tuple(child_id for child_id, _ in contradicting),
                 birth_year=parent.birth_year,
                 death_year=withheld_year,
+            )
+
+    def _retract_birth_contradicted_by_children(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold a stated birth that the person's own dated children prove
+        false (M097/S05/T02).
+
+        The mirror image of ``_retract_death_contradicted_by_family``: there
+        the DEATH is the fact the family contradicts, here it is the BIRTH.
+        The measured shape is a garbage birth year -- a cell misaligned onto
+        the wrong person, or a year belonging to another generation -- while
+        the children's own rows agree with each other:
+
+            father birth 1950, recorded children born 1900 and 1910
+
+        ``check_parent_child`` then rejects every child edge ("birth-year gap
+        of -50y is below the plausible minimum"), so sub-pass 11 fragments the
+        family and the export still carries an impossible ``BIRT 1950``. The
+        edge withhold acts on the wrong side of the contradiction: the birth
+        is the fact that cannot be true, so it is withheld here (INV-03:
+        reject the fact, keep the person and the correct edges).
+
+        Deliberately narrow, so an ordinary too-small age gap or a single
+        mistyped child year keeps the existing edge withhold:
+
+        * the birth is ONE statement -- a second document restating it
+          corroborates it, and children cannot outvote a corroborated birth
+          (matching ``_retract_death_contradicted_by_family`` and
+          ``_stated_death_years``'s silence-not-contradiction rule);
+        * ``sanity.check_birth_after_children`` fires: every dated child's
+          birth year is strictly EARLIER than the person's stated birth year
+          (the shared flag, so the review flag and this withhold can never
+          disagree);
+        * at least TWO children are dated before it, and their winning birth
+          statements cite at least TWO distinct documents, none of them the
+          birth's own document -- the contradiction is independently
+          corroborated rather than one register disagreeing with itself.
+
+        When it fires, the birth facts are withheld (``_withhold_birth_facts``)
+        and the child edges stay. It also runs before the deferred-claim
+        restore, so a parent-child claim the crawl refused on a death arm is
+        judged against the corrected person; a claim the crawl refused on its
+        own too-small birth gap was never deferred (``crawl.py`` keeps only
+        the "before child's birth" refusals), which is why the edges this
+        pass can save are the ones already on the graph.
+        Deterministic and order-independent: it reads the final graph,
+        iterates ids in numeric order, and each parent is judged from its own
+        children, so no earlier withhold in the same pass can flip the
+        decision. Idempotent: the survivor holds no birth, so a second call
+        finds nothing."""
+        _, children_by, _ = self._family_index()
+        for parent_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if parent_id not in self._people:
+                continue
+            parent = self._people[parent_id]
+            if parse_date(parent.birth_year) is None:
+                continue
+            birth_statements = parent.statements_for("birth_year")
+            if len(birth_statements) != 1:
+                continue
+            birth_document = birth_statements[0].document_url
+            child_ids = sorted(
+                (
+                    child_id
+                    for child_id in children_by.get(parent_id, ())
+                    if child_id in self._people
+                    and self._people[child_id] is not parent
+                ),
+                key=lambda pid: int(pid[1:]),
+            )
+            if len(child_ids) < 2:
+                continue
+            if check_birth_after_children(
+                parent,
+                [self._people[child_id].birth_year for child_id in child_ids],
+            ) is None:
+                continue
+            contradicting: list[tuple[str, str]] = []
+            for child_id in child_ids:
+                child = self._people[child_id]
+                winner = child.winner_statement("birth_year")
+                if winner is None or not winner.document_url:
+                    continue
+                contradicting.append((child_id, winner.document_url))
+            if len(contradicting) < 2:
+                continue
+            independent = {
+                url for _, url in contradicting if url != birth_document
+            }
+            if len(independent) < 2:
+                continue
+            withheld_year = self._withhold_birth_facts(parent_id)
+            if withheld_year is None:  # defensive: the parse above succeeded
+                continue
+            note = (
+                "Family consistency pass withheld this person's stated birth "
+                f"({withheld_year}): {len(contradicting)} dated children are "
+                "each recorded before that year, so the birth cannot be this "
+                "person's -- verify against the source documents."
+            )
+            if note not in parent.notes:
+                parent.notes.append(note)
+            self._record_consistency_change(
+                changes, logger,
+                action="withhold-birth",
+                reason="birth-after-children",
+                person_id=parent_id,
+                related_ids=tuple(child_id for child_id, _ in contradicting),
+                birth_year=withheld_year,
             )
 
     def _restore_deferred_parent_child_claims(
