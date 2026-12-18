@@ -102,6 +102,50 @@ MARRIAGE_TOO_YOUNG = "marriage_too_young"
 MARRIAGE_AFTER_DEATH = "marriage_after_death"
 
 
+def death_date_precedes_birth_date(
+    birth_value: str | None, death_value: str | None,
+) -> bool:
+    """Does one person's stated death DATE precede their stated birth DATE?
+
+    The full-resolution companion of the identity split signal
+    (``graph._death_precedes_birth``, year-only): a death on 2 Jan 1907
+    before a birth on 14 Dec 1907 is one impossible life even though both
+    years read 1907, and a year-only comparison cannot see it. This is the
+    predicate the lifespan check flags with and the terminal withhold pass
+    rejects the death fact on (INV-03: reject the fact, keep the person).
+
+    Deliberately positive-evidence-only, exactly like the rest of this
+    module:
+
+    * Both sides must parse. A missing or unparseable value is silence, not
+      an impossibility.
+    * Differing years: the year order alone decides (a missing month/day
+      cannot change it).
+    * Same year: both sides must state a MONTH, and the earlier month
+      decides. Month precision is positive evidence -- January cannot follow
+      December inside one life -- so the day is not required at that
+      resolution.
+    * Same month: both sides must then state a DAY, and the earlier day
+      decides.
+    * Equal dates never fire: a death on the birth date is unusual source
+      noise, not a physical impossibility (the year-level signal keeps the
+      same strict ``<``).
+    """
+    birth = parse_date(birth_value)
+    death = parse_date(death_value)
+    if birth is None or death is None:
+        return False
+    if death.year != birth.year:
+        return death.year < birth.year
+    if birth.month is None or death.month is None:
+        return False
+    if death.month != birth.month:
+        return death.month < birth.month
+    if birth.day is None or death.day is None:
+        return False
+    return death.day < birth.day
+
+
 def check_lifespan(person: Person) -> SanityViolation | None:
     """A person's own birth/death should be internally consistent.
     There's no relationship to unlink here -- callers should attach this
@@ -110,8 +154,15 @@ def check_lifespan(person: Person) -> SanityViolation | None:
     death = parse_date(person.death_year)
     if not birth or not death:
         return None
-    if death.year < birth.year:
-        return SanityViolation(f"death year {death.year} precedes birth year {birth.year}")
+    if death_date_precedes_birth_date(person.birth_year, person.death_year):
+        if death.year != birth.year:
+            return SanityViolation(f"death year {death.year} precedes birth year {birth.year}")
+        # Same year: only the month/day order can show the impossibility, so
+        # the reason names the stated dates rather than two equal years.
+        return SanityViolation(
+            f"death date ({person.death_year}) precedes birth date "
+            f"({person.birth_year}) within the same year"
+        )
     if death.year - birth.year > MAX_LIFESPAN_YEARS:
         return SanityViolation(
             f"lifespan of {death.year - birth.year} years exceeds plausible maximum ({MAX_LIFESPAN_YEARS})"

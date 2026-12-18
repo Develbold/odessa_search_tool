@@ -55,6 +55,7 @@ from .sanity import (
     MIN_MARRIAGE_AGE_YEARS,
     MIN_PARENT_CHILD_GAP_YEARS,
     check_parent_child,
+    death_date_precedes_birth_date,
     parse_date,
 )
 
@@ -6371,15 +6372,24 @@ class PersonGraph:
         person = self._people.get(person_id)
         if person is None:
             return False
-        if not _death_precedes_birth(person.death_year, person.birth_year):
+        # Two resolutions of one impossibility (M097/S05): the year-level
+        # signal the identity split uses (kept for the parse shapes only
+        # it accepts, e.g. a year range), OR the full-date comparison that
+        # catches the same-year shape (birth 14 Dec 1907, death 2 Jan
+        # 1907) the year-only signal cannot see. Either one proves the
+        # death is not this person's.
+        if not (
+            _death_precedes_birth(person.death_year, person.birth_year)
+            or death_date_precedes_birth_date(person.birth_year, person.death_year)
+        ):
             return False
         withdrawn_year = self._withhold_death_facts(person_id)
         if withdrawn_year is None:  # defensive: the parse succeeded above
             return False
         note = (
             "Family consistency pass withheld this person's stated "
-            f"death ({withdrawn_year}): the stated death year precedes "
-            "the person's stated birth year, so the death cannot be "
+            f"death ({withdrawn_year}): the stated death precedes "
+            "the person's stated birth, so the death cannot be "
             "this person's, and no same-named identity could be "
             "positively identified as its owner -- verify against the "
             "source documents."
