@@ -230,6 +230,23 @@ def test_real_death_year_outranks_the_context_date(tmp_path: Path) -> None:
     assert "2 CAUS World War I" in block
 
 
+def test_dated_war_death_emits_cause_and_note_but_no_place(tmp_path: Path) -> None:
+    """A war name after a dated death ("d. 1917 in WWI") is a cause, never
+    a PLAC: the DEAT block carries DATE + CAUS + NOTE and no fabricated
+    place line."""
+    graph = _graph_with_context(
+        DeathContext(war="World War I", kind="died", year="1917"),
+        evidence_text="d. 1917 in WWI",
+        death_year="1917",
+    )
+    block = _deat_block(_write(graph, tmp_path))
+
+    assert "2 DATE 1917" in block
+    assert "2 CAUS World War I" in block
+    assert "2 NOTE d. 1917 in WWI" in block
+    assert not any(line.startswith("2 PLAC") for line in block)
+
+
 # ---------------------------------------------------------------------------
 # Structural integrity
 # ---------------------------------------------------------------------------

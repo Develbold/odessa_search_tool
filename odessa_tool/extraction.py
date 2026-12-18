@@ -68,7 +68,7 @@ from .normalization import (
     person_identity_key,
 )
 from .parsing import split_paragraphs
-from .war_death import parse_plain_death, parse_war_death
+from .war_death import parse_plain_death, parse_war_death, war_reference
 
 _log = logging.getLogger(__name__)
 
@@ -387,6 +387,37 @@ def _peel_name_cell_birth(cell: str | None) -> tuple[str, str, str | None] | Non
     return name, date, place
 
 
+def _record_dated_death(
+    facts: dict[str, str | DeathContext],
+    part: str,
+    date_text: str,
+    place_text: str | None,
+) -> None:
+    """Record a dated death's year and its place -- or, when the "place"
+    is a war reference ("d. 1917 in WWI", "died 1943 in World War II"),
+    a war death context instead of a fabricated place.
+
+    A war name after "in" is a context, never a place (INV-03's shape: the
+    check rejects the place, keeps the fact).  The verbatim remark is kept
+    as ``death_context_remark`` so the emitted PersonFact cites the exact
+    text the parser matched.  The war context carries the stated year (the
+    same ``DeathContext.year`` ``parse_war_death`` would read for
+    "d. in WW 1917"), while the year also stays a dated ``death_year`` -- a
+    dated death outranks the approximate war-period reading and is never
+    re-read as a date-less "died" identity signal."""
+    facts["death_year"] = date_text.strip()
+    if not place_text:
+        return
+    war = war_reference(place_text)
+    if war is not None:
+        facts["death_context"] = DeathContext(
+            war=war, kind="died", year=date_text.strip(),
+        )
+        facts["death_context_remark"] = part
+    else:
+        facts["death_place"] = place_text.strip()
+
+
 def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
     """Pull death and marriage date/place -- and a war-death reading --
     out of a row's free-text remarks column, e.g. "m. 27 Jan 1902 in
@@ -427,9 +458,9 @@ def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
             if not seen_marriage:
                 dm = _DATE_WITH_PLACE_RE.match(bare.group(1).strip())
                 if dm:
-                    facts["death_year"] = dm.group("date").strip()
-                    if dm.group("place"):
-                        facts["death_place"] = dm.group("place").strip()
+                    _record_dated_death(
+                        facts, part, dm.group("date"), dm.group("place"),
+                    )
             continue
         # A war-less, date-less death remark ("died", "died as child",
         # "vermisst") is a death context; it must never reach the birth
@@ -443,9 +474,9 @@ def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
         if m and looks_like_date.match(m.group(1).strip()):
             dm = _DATE_WITH_PLACE_RE.match(m.group(1).strip())
             if dm:
-                facts["death_year"] = dm.group("date").strip()
-                if dm.group("place"):
-                    facts["death_place"] = dm.group("place").strip()
+                _record_dated_death(
+                    facts, part, dm.group("date"), dm.group("place"),
+                )
             continue
         m = re.match(r"(?i)^m\.\s*(.+)$", part)
         if m and looks_like_date.match(m.group(1).strip()):

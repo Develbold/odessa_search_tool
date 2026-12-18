@@ -521,3 +521,46 @@ def test_gedcom_sex_source_less_winner_keeps_a_matching_citation(tmp_path: Path)
     assert "1 SEX M" in text
     assert 'Sex stated as M. Source: ' in text
     assert "Sex recorded without a linked source row" in text
+
+
+# ---------------------------------------------------------------------------
+# Place enrichment (MAP/LATI/LONG + current-name NOTE), default-on
+# ---------------------------------------------------------------------------
+
+def _enriched_person_graph() -> PersonGraph:
+    g = PersonGraph()
+    person = g.get_or_create_person("Lydia", "Stumpp", VARIANTS, 0)
+    g.merge_person_attrs(
+        person.id,
+        birth_year="1902",
+        birth_place="Neu Arcis",
+        death_year="1980",
+        death_place="Friedenstal",
+    )
+    return g
+
+
+def test_gedcom_place_enrichment_emits_coordinates_and_current_name(tmp_path: Path):
+    graph = _enriched_person_graph()
+    out = tmp_path / "enriched.ged"
+    write_gedcom(graph, out, min_confidence_for_structural_fam=0.5)
+    text = out.read_text(encoding="utf-8")
+
+    assert "2 PLAC Neu Arcis\n3 MAP\n4 LATI N46.07722222\n4 LONG E29.50055556" in text
+    assert "3 NOTE current name: Vyshniaky" in text
+    assert "2 PLAC Friedenstal\n3 MAP\n4 LATI N46.05833333\n4 LONG E29.39444444" in text
+    assert "3 NOTE current name: Myrnopillia" in text
+
+
+def test_gedcom_place_enrichment_can_be_switched_off(tmp_path: Path):
+    graph = _enriched_person_graph()
+    out = tmp_path / "bare.ged"
+    write_gedcom(graph, out, min_confidence_for_structural_fam=0.5, enrich_places=False)
+    text = out.read_text(encoding="utf-8")
+
+    assert "2 PLAC Neu Arcis" in text
+    assert "2 PLAC Friedenstal" in text
+    assert " MAP\n" not in text
+    assert "LATI" not in text
+    assert "LONG" not in text
+    assert "current name:" not in text

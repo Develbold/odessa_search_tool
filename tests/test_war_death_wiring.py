@@ -34,6 +34,7 @@ _SHEET_URL = "https://example.invalid/war_death_sheet.txt"
 _WAR_ROW = "husband:   Brenner        Friedrich         1 Mar 1850 Friedenstal            d. in WW"
 _MISSING_ROW = "husband:   Brenner        Friedrich         1 Mar 1850 Friedenstal            vermisst 1914-1918"
 _PLAIN_ROW = "husband:   Brenner        Friedrich         1 Mar 1850 Friedenstal            d. 1927"
+_DATED_WAR_ROW = "husband:   Brenner        Friedrich         1 Mar 1850 Friedenstal            d. 1917 in WWI"
 
 
 def _fact(text: str, row: str):
@@ -69,6 +70,19 @@ def test_extraction_plain_dated_death_leaves_death_context_none() -> None:
     assert fact.death_context is None
     assert fact.death_year == "1927"
     assert "death_context" not in fact.evidence
+
+
+def test_extraction_dated_war_death_is_context_not_place() -> None:
+    # "d. 1917 in WWI" states a dated death AND a war: the year is a real
+    # death_year, the war is a death_context -- never a death_place.
+    fact = _fact(_DATED_WAR_ROW + "\n", _DATED_WAR_ROW)
+    assert fact.death_year == "1917"
+    assert fact.death_place is None
+    assert fact.death_context == DeathContext(
+        war=WORLD_WAR_I, kind="died", year="1917",
+    )
+    assert fact.evidence["death_context"] == "d. 1917 in WWI"
+    assert fact.evidence["death_context"] in _DATED_WAR_ROW
 
 
 def test_merge_person_attrs_carries_context_and_first_wins() -> None:
