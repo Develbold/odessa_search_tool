@@ -501,6 +501,14 @@ class CrawlConfig:
     # changes no crawl behaviour, exactly like ``kinship_detail``.
     kinship_graph: bool = True
 
+    # GEDCOM place enrichment. Default-on: every GEDCOM PLAC value the
+    # curated ``place_enrichment.json`` dataset resolves carries its
+    # MAP/LATI/LONG coordinates and a ``current name:`` note. False (the
+    # ``--no-place-enrichment`` CLI rollback) restores the pre-enrichment
+    # writer byte-for-byte. Enrichment is export-only -- it changes no crawl
+    # behaviour, no request, and no graph content.
+    place_enrichment: bool = True
+
     @property
     def user_agent(self) -> str:
         contact = self.contact or "no contact info provided"

@@ -35,6 +35,7 @@ from .kinship import (
     kinship_of,
 )
 from .models import FactStatement, Person, Relationship
+from .place_enrichment import enrichment_for
 from .war_death import UNSTATED_WAR
 
 # Child of the application logger the CLI configures (``odessa`` in
@@ -123,6 +124,39 @@ def _add_text(lines: list[str], level: int, tag: str, text: str) -> None:
                 lines.append(f"{level + 1} CONT {chunk}")
             else:
                 lines.append(f"{level + 1} CONC {chunk}")
+
+
+def _emit_place_enrichment(
+    lines: list[str], level: int, place: str, enrich: bool,
+) -> None:
+    """Append GEDCOM 5.5.1 place-enrichment structure below a PLAC line.
+
+    ``level`` is the PLAC line's own level, so MAP lands at ``level + 1``
+    and LATI/LONG at ``level + 2``.  The PLAC value itself is the historic
+    name (as recorded at the time of the event); the enrichment adds the
+    coordinates and the current name, both from the curated dataset.  The
+    current name has no standard GEDCOM tag, so it is a NOTE -- the
+    conformant fallback -- with a clear ``current name:`` prefix.
+
+    ``enrich`` false (``--no-place-enrichment``) skips the lookup entirely,
+    keeping the PLAC line byte-identical to the pre-enrichment writer.
+    """
+    if not enrich:
+        return
+    enrichment = enrichment_for(place)
+    if enrichment is None:
+        return
+    lat = enrichment.latitude()
+    long = enrichment.longitude()
+    if lat is not None and long is not None:
+        lines.append(f"{level + 1} MAP")
+        lines.append(f"{level + 2} LATI {lat}")
+        lines.append(f"{level + 2} LONG {long}")
+    if enrichment.current_name:
+        _add_text(
+            lines, level + 1, "NOTE",
+            f"current name: {enrichment.current_name}",
+        )
 
 
 def _emigration_destination_groups(
@@ -408,6 +442,7 @@ def write_gedcom(
     only_person_ids: set[str] | None = None,
     root_id: str | None = None,
     tool_sha: str | None = None,
+    enrich_places: bool = True,
 ) -> None:
     """Write ``graph`` to a GEDCOM file at ``path``.
 
@@ -442,6 +477,12 @@ def write_gedcom(
     never disturbs the byte-identical re-run invariant. ``None`` (the
     default) omits the stamp entirely, keeping the file byte-identical to a
     pre-stamp export.
+
+    ``enrich_places`` (default True) appends GEDCOM 5.5.1 place-enrichment
+    structure -- MAP/LATI/LONG coordinates and a ``current name:`` NOTE --
+    below every PLAC value the curated ``place_enrichment.json`` dataset
+    resolves. False restores the pre-enrichment writer byte-for-byte (the
+    ``--no-place-enrichment`` CLI rollback).
     """
     kinship_map = kinship_of(graph, root_id) if root_id is not None else None
 
@@ -670,6 +711,9 @@ def write_gedcom(
                 lines.append(f"2 DATE {_format_gedcom_date(person.birth_year)}")
             if person.birth_place:
                 lines.append(f"2 PLAC {_escape(person.birth_place)}")
+                _emit_place_enrichment(
+                    lines, 2, person.birth_place, enrich_places,
+                )
             _emit_statement_citations(
                 lines, 2, person, ["birth_year", "birth_place"],
             )
@@ -689,6 +733,9 @@ def write_gedcom(
                 lines.append(f"2 DATE {_format_death_context_date(person.death_context.year)}")
             if person.death_place:
                 lines.append(f"2 PLAC {_escape(person.death_place)}")
+                _emit_place_enrichment(
+                    lines, 2, person.death_place, enrich_places,
+                )
             if (
                 person.death_context is not None
                 and person.death_context.war != UNSTATED_WAR
@@ -722,6 +769,9 @@ def write_gedcom(
             )
             if recorded_place:
                 _add_text(lines, 2, "PLAC", recorded_place)
+                _emit_place_enrichment(
+                    lines, 2, recorded_place, enrich_places,
+                )
             emigration_year = _emigration_year_for(
                 person, emigration_statements,
             )
@@ -776,6 +826,9 @@ def write_gedcom(
                 lines.append(f"2 DATE {_format_gedcom_date(fam.marriage_year)}")
             if fam.marriage_place:
                 lines.append(f"2 PLAC {_escape(fam.marriage_place)}")
+                _emit_place_enrichment(
+                    lines, 2, fam.marriage_place, enrich_places,
+                )
             _emit_citations(lines, 2, fam.marriage_provenance, ["marriage_year", "marriage_place"])
         for child_id in fam.child_ids:
             lines.append(f"1 CHIL {indi_xref[child_id]}")

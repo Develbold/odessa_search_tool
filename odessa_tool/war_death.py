@@ -144,6 +144,18 @@ def _war(remark: str) -> str | None:
     return None
 
 
+def war_reference(text: str) -> str | None:
+    """Return the war named in ``text``, or None -- the name-only half of
+    :func:`parse_war_death`, for a caller that already knows the death verb.
+
+    ``extraction._parse_remarks`` reads a dated death remark ("d. 1917 in
+    WWI") through its dated ``d.`` path; the tail after ``in`` is a war
+    reference, not a place, and this helper lets the caller route it to a
+    death context instead of a fabricated place.  Pure: no I/O, no caches.
+    """
+    return _war(text)
+
+
 def _year_span(remark: str) -> tuple[str, int, int] | None:
     """Return (display text, start year, end year) for the first year or
     range in ``remark``.  A single year spans itself."""

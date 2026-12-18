@@ -389,6 +389,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "them for a run whose output leaves the machine. The census log is unaffected",
     )
     parser.add_argument(
+        "--no-place-enrichment", action="store_false",
+        dest="place_enrichment", default=True,
+        help="Write every GEDCOM PLAC value as the bare historic name only -- no "
+             "MAP/LATI/LONG coordinates and no 'current name:' note from the curated "
+             "place-enrichment dataset. Enrichment is on by default; this restores the "
+             "pre-enrichment writer byte-for-byte",
+    )
+    parser.add_argument(
         "--gedcom-kinship", action="store_true",
         help="When GEDCOM is exported, also write <base>_kinship.ged: the blood and "
              "affinal kin plus the family closure needed to keep their FAM records whole. "
@@ -784,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
         fetch_full_documents=not args.no_fetch_documents,
         kinship_detail=args.kinship_detail,
         kinship_graph=not args.no_kinship_graph,
+        place_enrichment=args.place_enrichment,
         export_formats=args.formats,
         cache_dir=args.cache_dir,
         use_cache=not args.no_cache,
@@ -874,6 +883,7 @@ def main(argv: list[str] | None = None) -> int:
         write_gedcom(
             graph, ged_path, config.min_confidence_for_structural_fam,
             root_id=root_person.id, tool_sha=tool_sha,
+            enrich_places=config.place_enrichment,
         )
         logger.info("Wrote GEDCOM: %s", ged_path)
         _write_history_snapshot(
@@ -891,6 +901,7 @@ def main(argv: list[str] | None = None) -> int:
         write_gedcom(
             graph, linked_ged_path, config.min_confidence_for_structural_fam,
             only_person_ids=linked_ids, root_id=root_person.id, tool_sha=tool_sha,
+            enrich_places=config.place_enrichment,
         )
         logger.info("Wrote GEDCOM (subject's linked relatives only): %s", linked_ged_path)
         _write_history_snapshot(
@@ -910,6 +921,7 @@ def main(argv: list[str] | None = None) -> int:
             write_gedcom(
                 graph, kinship_ged_path, config.min_confidence_for_structural_fam,
                 only_person_ids=kinship_ids, root_id=root_person.id, tool_sha=tool_sha,
+                enrich_places=config.place_enrichment,
             )
             indi_count, fam_count = _gedcom_record_counts(kinship_ged_path)
             logger.info(
@@ -932,6 +944,7 @@ def main(argv: list[str] | None = None) -> int:
             write_gedcom(
                 graph, blood_ged_path, config.min_confidence_for_structural_fam,
                 only_person_ids=blood_ids, root_id=root_person.id, tool_sha=tool_sha,
+                enrich_places=config.place_enrichment,
             )
             indi_count, fam_count = _gedcom_record_counts(blood_ged_path)
             logger.info(
@@ -954,6 +967,7 @@ def main(argv: list[str] | None = None) -> int:
                 graph, blood_spouse_parents_ged_path,
                 config.min_confidence_for_structural_fam,
                 only_person_ids=blood_spouse_parents_ids, root_id=root_person.id, tool_sha=tool_sha,
+                enrich_places=config.place_enrichment,
             )
             indi_count, fam_count = _gedcom_record_counts(blood_spouse_parents_ged_path)
             logger.info(
@@ -980,6 +994,7 @@ def main(argv: list[str] | None = None) -> int:
                 config.min_confidence_for_structural_fam,
                 only_person_ids=blood_spouse_parents_closure_ids,
                 root_id=root_person.id, tool_sha=tool_sha,
+                enrich_places=config.place_enrichment,
             )
             indi_count, fam_count = _gedcom_record_counts(
                 blood_spouse_parents_closure_ged_path,
