@@ -1167,6 +1167,7 @@ class PersonGraph:
         cross_row_family_guard: bool = True,
         atomic_row_attribution: bool = True,
         register_variant_dedup: bool = True,
+        impossible_fact_withholding: bool = True,
     ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
@@ -1261,7 +1262,21 @@ class PersonGraph:
         place, a missing date component or a different parent pair all keep
         the two mentions apart (INV-02). The lookup lives in
         ``get_or_create_register_child``; the crawl's two child-mint sites
-        call it."""
+        call it.
+
+        ``impossible_fact_withholding`` is the M097/S05 (R192) impossible-fact
+        withholding's field rollback (see ``config.CrawlConfig``): with it True
+        (the default) a stated death that provably is not this person's (a
+        same-year death DATE before the birth DATE, or a death before a birth
+        the person's own dated children prove false) and a stated birth that
+        its own dated children prove false are withheld as FACTS while the
+        person, the other facts and the surviving edges stay (INV-03). With it
+        False the pre-M097 behaviour is restored exactly: the year-only
+        death-before-birth withhold still runs, the birth-after-children
+        retraction and the full-date death comparison do not, and a withheld
+        parent-child edge does not protect a death fact the family passes
+        would otherwise withhold.
+        """
         self.exact_suffix_identity_route = exact_suffix_identity_route
         self.source_less_mint_guard = source_less_mint_guard
         self.parent_statement_identity_guard = parent_statement_identity_guard
@@ -1271,6 +1286,15 @@ class PersonGraph:
         self.cross_row_family_guard = cross_row_family_guard
         self.atomic_row_attribution = atomic_row_attribution
         self.register_variant_dedup = register_variant_dedup
+        self.impossible_fact_withholding = impossible_fact_withholding
+        # Parent-child edges a pass has WITHHELD (parent_id, child_id). A
+        # withheld edge is not evidence the relationship is true, but its
+        # disappearance must not be read as "this family is complete and all
+        # of it follows the person's death" -- absence of evidence is not
+        # evidence of absence. The death-before-family pass consults this
+        # record so a withheld edge cannot suppress an otherwise-supported
+        # death fact (M097/S05/R192). Re-adding the edge removes the record.
+        self._withheld_parent_child_pairs: set[tuple[str, str]] = set()
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
@@ -3294,7 +3318,10 @@ class PersonGraph:
         topology version is bumped (D085) because a pcg edge changed, and
         the phase-2 descendant set is not rebuilt (it only ever grows as
         the sweep discovers people; a withheld edge is still reviewable in
-        the review index). No identity index entry is touched."""
+        the review index). No identity index entry is touched. The withheld
+        pair is remembered (``_withheld_parent_child_pairs``) so the
+        death-before-family pass does not read its absence as a complete
+        family (M097/S05/R192)."""
         removed = 0
         for a, b in ((person_a_id, person_b_id), (person_b_id, person_a_id)):
             for key, data in list(self.g.get_edge_data(a, b, default={}).items()):
@@ -3302,6 +3329,13 @@ class PersonGraph:
                     continue
                 self.g.remove_edge(a, b, key=key)
                 removed += 1
+                if data["rel"].type == "parent-child":
+                    # Keep the fact that this edge existed and was withheld:
+                    # the death-before-family pass must not read the removed
+                    # edge as "no family event here" (M097/S05/R192).
+                    self._withheld_parent_child_pairs.add(
+                        (data["rel"].person_a, data["rel"].person_b),
+                    )
         if removed and rel_type == "parent-child":
             for a, b in ((person_a_id, person_b_id), (person_b_id, person_a_id)):
                 if self._parent_child_graph.has_edge(a, b):
@@ -4253,6 +4287,11 @@ class PersonGraph:
         undirected = rel.type in ("spouse", "sibling")
         self.g.add_edge(rel.person_a, rel.person_b, rel=rel, undirected=undirected)
         if rel.type == "parent-child":
+            # A re-added edge is recorded again, so its earlier withhold is no
+            # longer "missing family evidence" for the death-fact pass.
+            self._withheld_parent_child_pairs.discard(
+                (rel.person_a, rel.person_b),
+            )
             self._parent_child_graph.add_edge(
                 rel.person_a, rel.person_b,
                 parent_statement=rel.parent_statement,
@@ -6420,15 +6459,32 @@ class PersonGraph:
         person = self._people.get(person_id)
         if person is None:
             return False
+        # M097/S05/T03 (R192): the death must not be rejected on a birth that
+        # is ITSELF the impossible fact. When the person's own dated children
+        # prove the stated birth false (two independent documents, the T02
+        # doctrine), the birth is the side to withhold -- suppressing the
+        # death here would also cost an otherwise-supported death fact. The
+        # birth retraction pass runs later in the same reconcile and rejects
+        # the birth; this guard keeps the death until then.
+        if (
+            self.impossible_fact_withholding
+            and self._birth_after_children_contradiction(person_id)
+        ):
+            return False
         # Two resolutions of one impossibility (M097/S05): the year-level
         # signal the identity split uses (kept for the parse shapes only
-        # it accepts, e.g. a year range), OR the full-date comparison that
-        # catches the same-year shape (birth 14 Dec 1907, death 2 Jan
-        # 1907) the year-only signal cannot see. Either one proves the
-        # death is not this person's.
+        # it accepts, e.g. a year range), OR -- with the S05 field rollback
+        # on -- the full-date comparison that catches the same-year shape
+        # (birth 14 Dec 1907, death 2 Jan 1907) the year-only signal cannot
+        # see. Either one proves the death is not this person's.
         if not (
             _death_precedes_birth(person.death_year, person.birth_year)
-            or death_date_precedes_birth_date(person.birth_year, person.death_year)
+            or (
+                self.impossible_fact_withholding
+                and death_date_precedes_birth_date(
+                    person.birth_year, person.death_year,
+                )
+            )
         ):
             return False
         withdrawn_year = self._withhold_death_facts(person_id)
@@ -6466,6 +6522,42 @@ class PersonGraph:
             if person_id not in self._people:
                 continue
             self._withhold_death_before_birth(person_id, changes, logger)
+
+    def _withheld_child_event_predates_death(
+        self, person_id: str, death_year: int, birth_year: int | None,
+    ) -> bool:
+        """Does a WITHHELD parent-child edge state a family event that
+        breaks the "the whole family follows this death" premise?
+
+        A withheld edge is gone from the recorded family, so the death-
+        before-family pass would otherwise read the remaining events as the
+        complete family and withhold an otherwise-supported death (M097/S05/
+        R192: a withheld edge must not suppress a death fact). The child's
+        current stated birth year is the same positive statement a recorded
+        edge carries -- it is read at decision time, so a birth arriving
+        after the withhold still counts. An impossible child year (before the
+        parent's own plausible childbearing floor) is not evidence, matching
+        ``_plausible_family_event_years``; a missing year is silence. Only
+        calls made while the S05 field rollback is on, because with it off
+        the pre-M097 death withhold is the contract.
+        """
+        for parent_id, child_id in self._withheld_parent_child_pairs:
+            if parent_id != person_id:
+                continue
+            child = self._people.get(child_id)
+            if child is None:
+                continue
+            year = _extract_year(child.birth_year)
+            if year is None:
+                continue
+            if (
+                birth_year is not None
+                and year < birth_year + MIN_PARENT_CHILD_GAP_YEARS
+            ):
+                continue
+            if year <= death_year + CONFLICTING_YEAR_GAP_THRESHOLD:
+                return True
+        return False
 
     def _relocate_impossible_family_death(
         self, variant_table: VariantTable,
@@ -6528,7 +6620,15 @@ class PersonGraph:
 
         Idempotent: a moved death is no longer on the source, a withheld one
         is gone, and neither receiver becomes a candidate (the owner holds no
-        family; the withheld person holds no death)."""
+        family; the withheld person holds no death).
+
+        M097/S05/T03 (R192): a WITHHELD parent-child edge is absence of
+        evidence, never evidence that the family ends before the death. When
+        the person holds one whose child is dated on or before the generation
+        threshold, the family is not provably all-after-the-death, so the
+        borrowed-death decision is declined and the otherwise-supported death
+        stays (``_withheld_child_event_predates_death``). The guard is part of
+        the S05 field rollback."""
         group_of: dict[str, tuple[str, str]] = {}
         groups = self._identity_key_groups(variant_table)
         for key, ids in groups.items():
@@ -6577,6 +6677,17 @@ class PersonGraph:
                 and any(
                     year > death.year + CONFLICTING_YEAR_GAP_THRESHOLD
                     for year in married_after
+                )
+                # M097/S05/T03 (R192): a WITHHELD parent-child edge is not
+                # the absence of a family event. If its child is dated on or
+                # before the generation threshold, the family is not wholly
+                # after the death and the death must stay -- otherwise the
+                # withhold would suppress an otherwise-supported fact.
+                and not (
+                    self.impossible_fact_withholding
+                    and self._withheld_child_event_predates_death(
+                        person_id, death.year, birth_year,
+                    )
                 )
             )
             if not lifespan_impossible and not family_after_death:
@@ -8258,6 +8369,22 @@ class PersonGraph:
                 else claim
                 for claim in self._deferred_parent_child_claims
             ]
+
+        # M097/S05/T03: a withheld parent-child pair names the same endpoint
+        # ids, so a merge must remap it too or the survivor loses the record
+        # that its family evidence is incomplete.
+        if self._withheld_parent_child_pairs:
+            remapped_pairs: set[tuple[str, str]] = set()
+            for parent_id, child_id in self._withheld_parent_child_pairs:
+                new_parent = (
+                    keeper_id if parent_id == duplicate_id else parent_id
+                )
+                new_child = (
+                    keeper_id if child_id == duplicate_id else child_id
+                )
+                if new_parent != new_child:
+                    remapped_pairs.add((new_parent, new_child))
+            self._withheld_parent_child_pairs = remapped_pairs
 
         # Remove the duplicate's edges and node before re-adding moved edges,
         # so a new edge cannot be confused with one of its own old copies.
@@ -11215,6 +11342,60 @@ class PersonGraph:
                 death_year=withheld_year,
             )
 
+    def _birth_after_children_contradiction(
+        self, parent_id: str,
+    ) -> list[tuple[str, str]]:
+        """The children whose dated births make this parent's stated birth
+        impossible, with the document each birth statement cites.
+
+        The shared predicate of the M097/S05/T02 retraction and the T03
+        death-before-birth guard: both must agree on WHICH side of the
+        contradiction is impossible. Returns ``[]`` unless the birth is ONE
+        statement, at least two children are dated strictly before it, and
+        those children's winning birth statements cite at least two distinct
+        documents other than the birth's own -- the corroboration doctrine
+        ``_retract_death_contradicted_by_family`` already applies. Read-only.
+        """
+        parent = self._people.get(parent_id)
+        if parent is None or parse_date(parent.birth_year) is None:
+            return []
+        birth_statements = parent.statements_for("birth_year")
+        if len(birth_statements) != 1:
+            return []
+        birth_document = birth_statements[0].document_url
+        children_by = self._family_index()[1]
+        child_ids = sorted(
+            (
+                child_id
+                for child_id in children_by.get(parent_id, ())
+                if child_id in self._people
+                and self._people[child_id] is not parent
+            ),
+            key=lambda pid: int(pid[1:]),
+        )
+        if len(child_ids) < 2:
+            return []
+        if check_birth_after_children(
+            parent,
+            [self._people[child_id].birth_year for child_id in child_ids],
+        ) is None:
+            return []
+        contradicting: list[tuple[str, str]] = []
+        for child_id in child_ids:
+            child = self._people[child_id]
+            winner = child.winner_statement("birth_year")
+            if winner is None or not winner.document_url:
+                continue
+            contradicting.append((child_id, winner.document_url))
+        if len(contradicting) < 2:
+            return []
+        independent = {
+            url for _, url in contradicting if url != birth_document
+        }
+        if len(independent) < 2:
+            return []
+        return contradicting
+
     def _retract_birth_contradicted_by_children(
         self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
     ) -> None:
@@ -11263,47 +11444,23 @@ class PersonGraph:
         iterates ids in numeric order, and each parent is judged from its own
         children, so no earlier withhold in the same pass can flip the
         decision. Idempotent: the survivor holds no birth, so a second call
-        finds nothing."""
-        _, children_by, _ = self._family_index()
+        finds nothing. The whole pass is the S05 field rollback's subject
+        (``impossible_fact_withholding``): with it False the pre-M097 edge
+        withhold is restored exactly.
+
+        T03 shares ``_birth_after_children_contradiction`` with the
+        death-before-birth withhold: a death followed by a birth these same
+        children prove false is kept, because the BIRTH is the impossible
+        side. Whichever pass reaches the contradiction first, the birth is
+        the fact that is rejected."""
+        if not self.impossible_fact_withholding:
+            return
         for parent_id in sorted(self._people, key=lambda pid: int(pid[1:])):
             if parent_id not in self._people:
                 continue
             parent = self._people[parent_id]
-            if parse_date(parent.birth_year) is None:
-                continue
-            birth_statements = parent.statements_for("birth_year")
-            if len(birth_statements) != 1:
-                continue
-            birth_document = birth_statements[0].document_url
-            child_ids = sorted(
-                (
-                    child_id
-                    for child_id in children_by.get(parent_id, ())
-                    if child_id in self._people
-                    and self._people[child_id] is not parent
-                ),
-                key=lambda pid: int(pid[1:]),
-            )
-            if len(child_ids) < 2:
-                continue
-            if check_birth_after_children(
-                parent,
-                [self._people[child_id].birth_year for child_id in child_ids],
-            ) is None:
-                continue
-            contradicting: list[tuple[str, str]] = []
-            for child_id in child_ids:
-                child = self._people[child_id]
-                winner = child.winner_statement("birth_year")
-                if winner is None or not winner.document_url:
-                    continue
-                contradicting.append((child_id, winner.document_url))
-            if len(contradicting) < 2:
-                continue
-            independent = {
-                url for _, url in contradicting if url != birth_document
-            }
-            if len(independent) < 2:
+            contradicting = self._birth_after_children_contradiction(parent_id)
+            if not contradicting:
                 continue
             withheld_year = self._withhold_birth_facts(parent_id)
             if withheld_year is None:  # defensive: the parse above succeeded

@@ -310,6 +310,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "Turning this off restores the pre-M097 routing exactly",
     )
     parser.add_argument(
+        "--no-impossible-fact-withholding", action="store_false",
+        dest="impossible_fact_withholding", default=True,
+        help="Do not withhold an impossible stated fact (default: withhold). "
+             "A death DATE before the birth DATE and a birth year later than "
+             "the person's own dated children cannot belong to that person; "
+             "the pass withholds the FACT while keeping the person, the other "
+             "facts and the surviving edges (INV-03). A withheld parent-child "
+             "edge never suppresses an otherwise-supported death fact: the "
+             "death-before-family pass reads a withheld child's stated birth, "
+             "and a death-before-birth decision defers when the BIRTH is the "
+             "side the children prove false. Turning this off restores the "
+             "pre-M097 behaviour exactly (year-only death withhold only)",
+    )
+    parser.add_argument(
         "--no-day-level-birth-tolerance", action="store_false",
         dest="day_level_birth_tolerance", default=True,
         help="Do not tolerate a same-year day/month birth difference when "
@@ -822,6 +836,7 @@ def main(argv: list[str] | None = None) -> int:
         cross_row_family_guard=args.cross_row_family_guard,
         atomic_row_attribution=args.atomic_row_attribution,
         register_variant_dedup=args.register_variant_dedup,
+        impossible_fact_withholding=args.impossible_fact_withholding,
         residual_same_statement_merge=args.residual_same_statement_merge,
         day_level_birth_tolerance=args.day_level_birth_tolerance,
         verdict_migration=args.verdict_migration,

@@ -532,6 +532,28 @@ class CrawlConfig:
     # lives there. See README.md.
     register_variant_dedup: bool = True
 
+    # M097/S05 (R192): the impossible-fact withholding's field rollback.
+    # Death-before-birth and birth-later-than-children are stated facts that
+    # cannot belong to the person. With this on (the default) they are
+    # flagged (``sanity.check_lifespan`` / ``sanity.check_birth_after_children``)
+    # and withheld from the export while the person, the other facts and the
+    # surviving edges stay (INV-03: reject the fact, never the person):
+    # ``PersonGraph._withhold_death_before_birth`` adds the full-DATE
+    # comparison to the existing year-only signal, and
+    # ``_retract_birth_contradicted_by_children`` withholds a birth its own
+    # dated children prove false. It also keeps a WITHHELD parent-child edge
+    # from suppressing an otherwise-supported death fact: the death-before-
+    # family pass reads a withheld child's stated birth before deciding the
+    # whole family postdates the death, and a death-before-birth decision
+    # defers when the BIRTH is the side the children prove false. It is
+    # default-ON, so it needs a field rollback like ``--strategy bfs`` and
+    # ``--no-register-variant-dedup``: ``False`` restores the pre-M097
+    # behaviour exactly (the year-only death withhold still runs; the
+    # birth retraction and the full-date comparison do not). The flag travels
+    # on the graph (``PersonGraph.impossible_fact_withholding``) because the
+    # reconcile passes live there. See README.md.
+    impossible_fact_withholding: bool = True
+
     # M066/S03/T02: the review-verdict sidecar re-anchor hook's field
     # rollback.  After this run's review export is written, the sidecar that
     # belongs to the same export base is re-anchored onto the fresh export's

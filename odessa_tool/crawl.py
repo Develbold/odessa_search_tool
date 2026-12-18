@@ -7642,6 +7642,12 @@ def run_crawl(
         # linking of the mixed-row shape exactly). See config.CrawlConfig.
         atomic_row_attribution=config.atomic_row_attribution,
         register_variant_dedup=config.register_variant_dedup,
+        # M097/S05 (R192): the impossible-fact withholding's field rollback is
+        # a graph setting too, because the reconcile passes that withhold the
+        # impossible death/birth facts live there
+        # (``--no-impossible-fact-withholding`` -> ``False`` restores the
+        # pre-M097 behaviour exactly). See config.CrawlConfig.
+        impossible_fact_withholding=config.impossible_fact_withholding,
     )
     # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
     # one run's count starts here and the single summary line at the end of
