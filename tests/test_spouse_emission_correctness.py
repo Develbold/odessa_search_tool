@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 
-from odessa_tool import crawl
+from odessa_tool import crawl, crawl_identity, crawl_register_rows
 from odessa_tool.extraction import extract_relatives
 from odessa_tool.graph import PersonGraph
 from odessa_tool.models import Evidence, Relationship
@@ -133,7 +133,9 @@ def test_without_reconciliation_the_diverging_resolver_duplicates_the_wife(monke
     defect -- a second wife node for one marriage fact."""
     graph, husband, wife = _seed_graph()
     _diverging_resolver(monkeypatch)
-    monkeypatch.setattr(crawl, "_recorded_agreeing_spouse", lambda *a, **k: None)
+    # Every module that calls the resolver binds its own name for it.
+    for module in (crawl, crawl_identity, crawl_register_rows):
+        monkeypatch.setattr(module, "_recorded_agreeing_spouse", lambda *a, **k: None)
 
     _run(graph, husband)
 
