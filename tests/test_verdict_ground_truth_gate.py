@@ -205,6 +205,30 @@ def test_incorrect_marked_facts_are_reported_not_required():
     assert result.floor_green is True
 
 
+def test_report_json_does_not_crash_on_shifted_incorrect_fact():
+    """A migrated incorrect verdict whose ``fact_id`` shifted off the
+    original export (resolved by stable_key against the fresh export) still
+    formats a report -- the name-bearing label degrades to the id-only
+    identity instead of a KeyError."""
+    orig = _orig_export()
+    fresh = _fresh_export(fact_id_prefix="g")
+    sk_relationship = stable_key_for_fact(orig.facts_by_id["f2"])
+    resolved = {"gone_f2": {"verdict": "incorrect", "stable_key": sk_relationship}}
+    result = gate.evaluate_gate(orig, fresh, resolved, {})
+
+    assert result.incorrect_reported == 1
+    payload = json.loads(
+        gate.format_report_json(
+            result, orig,
+            generated_at="2026-01-01T00:00:00+00:00",
+            fresh_index="fresh.json",
+            fresh_live_requests=0,
+        )
+    )
+    assert len(payload["incorrects"]) == 1
+    assert payload["incorrects"][0]["fact"]["resolved_via"] == "stable_key"
+
+
 # --- current-iteration recall gate (soft) -----------------------------------
 
 def test_person_recall_found_and_open_work():

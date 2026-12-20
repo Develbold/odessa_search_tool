@@ -169,3 +169,50 @@ def test_enriched_rows_carry_the_resolved_fields() -> None:
     enriched = [row for row in rows() if row.get("current_name")]
     assert len(enriched) >= 100
     assert all("Wikidata" in row["provenance"] for row in enriched)
+
+
+# ---------------------------------------------------------------------------
+# Lookup module (odessa_tool.place_enrichment) -- the GEDCOM writer's consumer
+# ---------------------------------------------------------------------------
+
+def test_lookup_resolves_a_canonical_spelling_to_coordinates_and_current_name() -> None:
+    from odessa_tool.place_enrichment import enrichment_for
+
+    row = enrichment_for("Neu Arcis")
+    assert row is not None
+    assert row.current_name == "Vyshniaky"
+    assert row.latitude() == "N46.0772"
+    assert row.longitude() == "E29.5006"
+
+
+def test_lookup_resolves_a_variant_spelling_to_the_same_row() -> None:
+    from odessa_tool.place_enrichment import enrichment_for
+
+    # The E2 key form collapses case and whitespace differences (not
+    # spelling differences -- those are resolved to the canonical spelling
+    # by ``canonical_place``, the group's first-listed spelling, in the
+    # merge paths; ``normalize_place`` only yields the comparison form,
+    # never the exported spelling).
+    canonical = enrichment_for("Neu Arcis")
+    assert enrichment_for("neu arcis") == canonical
+    assert enrichment_for("  Neu   Arcis  ") == canonical
+
+
+def test_lookup_returns_none_for_unresolved_or_unenriched_places() -> None:
+    from odessa_tool.place_enrichment import enrichment_for
+
+    # Not in the dataset.
+    assert enrichment_for("Not A Place") is None
+    # An empty place is honest absence, never a lookup error.
+    assert enrichment_for("") is None
+
+
+def test_coordinates_are_cardinal_prefixed_decimal() -> None:
+    from odessa_tool.place_enrichment import PlaceEnrichment
+
+    row = PlaceEnrichment(lat="-46.5", long="+29.5")
+    assert row.latitude() == "S46.5"
+    assert row.longitude() == "E29.5"
+    # A coordinate-less row reports None rather than a fabricated MAP pair.
+    assert PlaceEnrichment(current_name="Only A Name").latitude() is None
+    assert PlaceEnrichment(current_name="Only A Name").longitude() is None

@@ -70,7 +70,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from odessa_tool.normalization import person_identity_key  # noqa: E402
-from odessa_tool.review_harness import load_review_export  # noqa: E402
+from odessa_tool.review_harness import ReviewExport, load_review_export  # noqa: E402
 from odessa_tool.review_verdicts import (  # noqa: E402
     RECALL_FACT_FIELDS,
     VerdictStore,
@@ -512,7 +512,7 @@ def load_gate_inputs(orig_index_path: Path | str, fresh_index_path: Path | str):
 # ----------------------------------------------------------------------
 
 
-def _fact_label(orig_export, fact) -> dict:
+def _fact_label(orig_export: ReviewExport, fact) -> dict[str, object]:
     """A name-bearing human label for a lost fact (report JSON only)."""
     kind = fact.kind
     if kind == "person":
@@ -540,6 +540,22 @@ def _fact_label(orig_export, fact) -> dict:
     }
 
 
+def _report_fact_label(orig_export: ReviewExport, fact_id: str) -> dict[str, object]:
+    """The name-bearing label for a gate-resolved fact, keyed by the
+    verdict's ``fact_id``.
+
+    A migrated verdict whose ``fact_id`` has shifted off the original export
+    is resolved by ``stable_key`` against the fresh export, so the id is not
+    in ``orig_export.facts_by_id``.  The label degrades to the id-only
+    identity (plus the resolution route) rather than crashing the report --
+    the name-free record already carries the fact's kind/field for auditing.
+    """
+    fact = orig_export.facts_by_id.get(fact_id)
+    if fact is None:
+        return {"fact_id": fact_id, "resolved_via": "stable_key"}
+    return _fact_label(orig_export, fact)
+
+
 def format_report_json(
     result: GateResult,
     orig_export,
@@ -561,11 +577,11 @@ def format_report_json(
         # baseline cannot drift (INV-05: name-free either way).
         "counts": result.as_counts(),
         "losses": [
-            {**loss, "fact": _fact_label(orig_export, orig_export.facts_by_id[loss["fact_id"]])}
+            {**loss, "fact": _report_fact_label(orig_export, loss["fact_id"])}
             for loss in result.losses
         ],
         "incorrects": [
-            {**inc, "fact": _fact_label(orig_export, orig_export.facts_by_id[inc["fact_id"]])}
+            {**inc, "fact": _report_fact_label(orig_export, inc["fact_id"])}
             for inc in result.incorrects
         ],
         "recalls": result.recall_details,

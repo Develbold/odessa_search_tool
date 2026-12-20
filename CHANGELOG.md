@@ -4,6 +4,32 @@ Notable user-facing changes, newest first. The v0.2.0 and v0.3.0 release
 records are in `docs/open_tasks.md` §90–§91; §92 onward holds the later
 milestone detail.
 
+## Unreleased
+
+### Added
+
+- **GEDCOM place enrichment (default-on).** Every `PLAC` value the curated
+  `place_enrichment.json` dataset resolves now carries its enrichment as
+  GEDCOM 5.5.1 place structure: the historic name stays the `PLAC` value,
+  coordinates land under `MAP`/`LATI`/`LONG` as cardinal-prefixed decimals,
+  and the current name is a `NOTE` with a `current name:` prefix (no standard
+  GEDCOM tag exists for a current/alternate place name). `--no-place-enrichment`
+  restores the bare-name writer byte-for-byte.
+
+### Fixed
+
+- **Dated war-death remark no longer becomes a place.** `d. 1917 in WWI` (and
+  the `died <date> in <war>` form) was read as a dated death whose place is
+  the war name, exporting `2 PLAC WWI`. It is now read as a dated death plus
+  a war-death context (`2 DATE 1917` + `2 CAUS World War I` + the verbatim
+  `NOTE`), never a fabricated place.
+
+- **`verdict-ground-truth` report no longer crashes on a shifted fact id.**
+  A migrated incorrect/lost verdict whose `fact_id` shifted off the original
+  export (resolved by `stable_key` against the replayed export) now degrades
+  the name-bearing report label to the id-only identity instead of raising
+  `KeyError` while formatting the report.
+
 ## 0.7.1 — 2026-12-14
 
 ### Added

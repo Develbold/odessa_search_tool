@@ -14,7 +14,29 @@ from __future__ import annotations
 import pytest
 
 from odessa_tool.models import DeathContext
-from odessa_tool.war_death import WORLD_WAR_I, WORLD_WAR_II, parse_war_death
+from odessa_tool.war_death import (
+    WORLD_WAR_I,
+    WORLD_WAR_II,
+    parse_war_death,
+    war_reference,
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "war"),
+    [
+        ("WWI", WORLD_WAR_I),
+        ("WW", WORLD_WAR_I),
+        ("1. Weltkrieg", WORLD_WAR_I),
+        ("World War II", WORLD_WAR_II),
+        ("WW2", WORLD_WAR_II),
+        ("Leipzig", None),
+        ("Friedenstal", None),
+        ("", None),
+    ],
+)
+def test_war_reference_is_the_name_only_half(text: str, war: str | None) -> None:
+    assert war_reference(text) == war
 
 
 @pytest.mark.parametrize(

@@ -148,6 +148,7 @@ Key options:
 | `--no-verdict-migration` | Do not re-anchor this run's review-verdict sidecar onto the fresh export's fact ids (default: re-anchor). After the review export is written, a sidecar that exists is migrated by appending one record per judgment whose stored fact id has shifted -- existing lines are never rewritten or deleted -- and the `checked`/`appended`/`skipped`/`unmatched` counts are logged. Idempotent: a second run appends nothing. Turning it off restores the pre-M066 behaviour exactly, leaving re-anchoring to the offline scripts below (the rollback switch, see [Carrying verdicts across a re-crawl](#carrying-verdicts-across-a-re-crawl)) |
 | `--kinship-detail` | After the always-on crawl-end kinship census, also log one line per person with their kinship degree, term and name. Off by default because those lines carry names |
 | `--no-kinship-graph` | Skip the two kinship graph files every run otherwise writes (`<base>_kinship.csv`, `<base>_kinship.dot`). Both carry real names; suppress them for a run whose output leaves the machine. The census log is unaffected |
+| `--no-place-enrichment` | Write every GEDCOM `PLAC` as the bare historic name only -- no `MAP/LATI/LONG` coordinates and no `current name:` note from the curated place-enrichment dataset. Enrichment is on by default; this restores the pre-enrichment writer byte-for-byte |
 | `--gedcom-kinship` | When `gedcom` is exported, also write `<base>_kinship.ged` -- the blood-relatives family closure: the origin, blood relatives and their spouses plus the rest of every family they sit in, so no FAM record is left partial (632 people on the reference corpus). Off by default; the full and linked GEDCOMs are written exactly as before |
 | `--gedcom-blood-relatives` | When `gedcom` is exported, also write `<base>_blood_relatives.ged` -- only the origin, blood relatives and their spouses, with **no** family closure, so a spouse's own parents stay out (407 people on the reference corpus). Off by default; combines freely with the other GEDCOM flags |
 | `--gedcom-blood-spouse-parents` | When `gedcom` is exported, also write `<base>_blood_spouse_parents.ged` -- the blood-relatives set plus every parent of a spouse, so a spouse does not appear with no family of origin (463 on the reference corpus). This is *not* a superset of `_kinship.ged`: the kinship closure already reaches those parents through the family they share. Off by default |
@@ -321,6 +322,26 @@ carry `_DEGREE`, `_REMOVAL` and `_KINSHIP_TYPE`; the other classes do not.
 A human-readable `NOTE` line repeats the same classification in the kinship
 CSV's vocabulary, so a Gramps reviewer reads `first cousin (degree 4,
 removal 0)` rather than a tag name.
+
+**Place enrichment.** By default every GEDCOM `PLAC` value the curated
+`place_enrichment.json` dataset resolves carries its enrichment as GEDCOM
+5.5.1 place structure: the historic name stays the `PLAC` value (the name
+as recorded at the time of the event), coordinates land under
+`MAP`/`LATI`/`LONG` as cardinal-prefixed decimals (`N`/`S`/`E`/`W`), and the
+current name -- which has no standard GEDCOM tag -- is a `NOTE` with a
+`current name:` prefix.
+
+```
+2 PLAC Neu Arcis
+3 MAP
+4 LATI N46.0772
+4 LONG E29.5006
+3 NOTE current name: Vyshniaky
+```
+
+`--no-place-enrichment` restores the bare-name writer byte-for-byte.
+Enrichment is export-only: it changes no crawl behaviour, no request and no
+graph content.
 
 **Validating an export.** `scripts/validate_gedcom.py` is the single
 read-only health surface for a written file: it reports `INDI`/`FAM`/`SOUR`
