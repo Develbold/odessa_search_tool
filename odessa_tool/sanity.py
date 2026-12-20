@@ -18,6 +18,7 @@ dropping the person themselves from the graph.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from .models import Person
@@ -102,6 +103,116 @@ MARRIAGE_TOO_YOUNG = "marriage_too_young"
 MARRIAGE_AFTER_DEATH = "marriage_after_death"
 
 
+def death_date_precedes_birth_date(
+    birth_value: str | None, death_value: str | None,
+) -> bool:
+    """Does one person's stated death DATE precede their stated birth DATE?
+
+    The full-resolution companion of the identity split signal
+    (``graph._death_precedes_birth``, year-only): a death on 2 Jan 1907
+    before a birth on 14 Dec 1907 is one impossible life even though both
+    years read 1907, and a year-only comparison cannot see it. This is the
+    predicate the lifespan check flags with and the terminal withhold pass
+    rejects the death fact on (INV-03: reject the fact, keep the person).
+
+    Deliberately positive-evidence-only, exactly like the rest of this
+    module:
+
+    * Both sides must parse. A missing or unparseable value is silence, not
+      an impossibility.
+    * Differing years: the year order alone decides (a missing month/day
+      cannot change it).
+    * Same year: both sides must state a MONTH, and the earlier month
+      decides. Month precision is positive evidence -- January cannot follow
+      December inside one life -- so the day is not required at that
+      resolution.
+    * Same month: both sides must then state a DAY, and the earlier day
+      decides.
+    * Equal dates never fire: a death on the birth date is unusual source
+      noise, not a physical impossibility (the year-level signal keeps the
+      same strict ``<``).
+    """
+    birth = parse_date(birth_value)
+    death = parse_date(death_value)
+    if birth is None or death is None:
+        return False
+    if death.year != birth.year:
+        return death.year < birth.year
+    if birth.month is None or death.month is None:
+        return False
+    if death.month != birth.month:
+        return death.month < birth.month
+    if birth.day is None or death.day is None:
+        return False
+    return death.day < birth.day
+
+
+def birth_after_children(
+    birth_value: str | None, child_birth_values: Iterable[str | None],
+) -> bool:
+    """Does one person's stated birth follow EVERY recorded child's birth?
+
+    The mirror image of :func:`death_date_precedes_birth_date`, applied to
+    the other side of the same contradiction: a parent cannot be born after
+    the children they bore. The measured shape is pinned by
+    ``tests/test_birth_after_children_withhold.py``.
+
+    Deliberately positive-evidence-only, exactly like the rest of this
+    module:
+
+    * The stated birth must parse; a missing or unparseable value is
+      silence, never an impossibility.
+    * Unparseable child births are skipped, never guessed -- absence of
+      evidence is not evidence of absence.
+    * At least one child must be dated, and EVERY dated child must state a
+      birth year strictly earlier than the person's. One child born after
+      the stated birth is consistent with it, so the children do not all
+      contradict the birth and nothing fires.
+    * An equal year never fires: equal years are ordinary year-precision
+      noise in one row, while a gap of zero to
+      ``MIN_PARENT_CHILD_GAP_YEARS`` is already the chronological edge
+      check's own too-small-gap arm. Only a birth LATER than the child is
+      impossible under every reading, which is the class this owns.
+    """
+    birth = parse_date(birth_value)
+    if birth is None:
+        return False
+    child_years = [
+        child.year for value in child_birth_values
+        if (child := parse_date(value)) is not None
+    ]
+    if not child_years:
+        return False
+    return all(year < birth.year for year in child_years)
+
+
+def check_birth_after_children(
+    person: Person, child_birth_values: Iterable[str | None],
+) -> SanityViolation | None:
+    """Flag a stated birth that follows every recorded child's birth.
+
+    Shares :func:`birth_after_children` with the graph's withhold pass, so
+    the review flag and the export decision can never disagree. There is no
+    relationship to unlink here -- the person keeps their node, and the
+    caller decides whether the fact or the edge is the wrong side."""
+    # Materialise once: the predicate consumes the sequence, and a caller
+    # may hand over a one-shot iterator.
+    values = list(child_birth_values)
+    if not birth_after_children(person.birth_year, values):
+        return None
+    birth = parse_date(person.birth_year)
+    child_years = [
+        child.year for value in values
+        if (child := parse_date(value)) is not None
+    ]
+    latest = max(child_years)
+    return SanityViolation(
+        f"stated birth year {birth.year} follows the recorded birth years of "
+        f"{len(child_years)} child(ren) (latest {latest}), so the stated birth "
+        "cannot be this person's"
+    )
+
+
 def check_lifespan(person: Person) -> SanityViolation | None:
     """A person's own birth/death should be internally consistent.
     There's no relationship to unlink here -- callers should attach this
@@ -110,8 +221,15 @@ def check_lifespan(person: Person) -> SanityViolation | None:
     death = parse_date(person.death_year)
     if not birth or not death:
         return None
-    if death.year < birth.year:
-        return SanityViolation(f"death year {death.year} precedes birth year {birth.year}")
+    if death_date_precedes_birth_date(person.birth_year, person.death_year):
+        if death.year != birth.year:
+            return SanityViolation(f"death year {death.year} precedes birth year {birth.year}")
+        # Same year: only the month/day order can show the impossibility, so
+        # the reason names the stated dates rather than two equal years.
+        return SanityViolation(
+            f"death date ({person.death_year}) precedes birth date "
+            f"({person.birth_year}) within the same year"
+        )
     if death.year - birth.year > MAX_LIFESPAN_YEARS:
         return SanityViolation(
             f"lifespan of {death.year - birth.year} years exceeds plausible maximum ({MAX_LIFESPAN_YEARS})"

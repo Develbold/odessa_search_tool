@@ -451,6 +451,41 @@ class CrawlConfig:
     # restores the pre-M069 recording exactly. See README.md.
     spouse_generation_conflict_guard: bool = True
 
+    # M097/S01 (R188): the ambiguous parent-spouse guard's field rollback.
+    # Default-ON, so ``False`` restores the pre-M097 linking exactly; the flag
+    # travels on the graph (``PersonGraph.ambiguous_parent_spouse_guard``) so
+    # every resolve call reads one setting. See README.md.
+    ambiguous_parent_spouse_guard: bool = True
+
+    # M097/S02 (R189): the cross-row family grouping guard's field rollback.
+    # Default-ON, so ``False`` restores the pre-M097 union of every recorded
+    # parent exactly; the flag travels on the graph
+    # (``PersonGraph.cross_row_family_guard``) because ``families()`` is
+    # where the grouping happens. See README.md.
+    cross_row_family_guard: bool = True
+
+    # M097/S03 (R190): the atomic per-row fact attribution guard's field
+    # rollback. Default-ON, so ``False`` restores the pre-M097 linking of the
+    # mixed-row shape exactly; the flag travels on the graph
+    # (``PersonGraph.atomic_row_attribution``) so the record-time site reads
+    # one setting. See README.md.
+    atomic_row_attribution: bool = True
+
+    # M097/S04 (R191): the register-variant (parent-pair+birth) identity key's
+    # field rollback. Default-ON, so ``False`` restores the pre-M097 routing
+    # exactly (every mention mints or joins on its own document-local suffix);
+    # the flag travels on the graph (``PersonGraph.register_variant_dedup``)
+    # because the identity index lives there. See README.md.
+    register_variant_dedup: bool = True
+
+    # M097/S05 (R192): the impossible-fact withholding's field rollback.
+    # Default-ON, so ``False`` restores the pre-M097 behaviour exactly (the
+    # year-only death withhold still runs; the birth retraction and the
+    # full-date comparison do not); the flag travels on the graph
+    # (``PersonGraph.impossible_fact_withholding``) because the reconcile
+    # passes live there. See README.md.
+    impossible_fact_withholding: bool = True
+
     # M066/S03/T02: the review-verdict sidecar re-anchor hook's field
     # rollback.  After this run's review export is written, the sidecar that
     # belongs to the same export base is re-anchored onto the fresh export's

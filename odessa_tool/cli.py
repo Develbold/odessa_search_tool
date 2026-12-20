@@ -255,6 +255,75 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "pre-M069 recording exactly",
     )
     parser.add_argument(
+        "--no-ambiguous-parent-spouse-guard", action="store_false",
+        dest="ambiguous_parent_spouse_guard", default=True,
+        help="Do not withhold a parent-child or spouse edge whose parent/spouse "
+             "cell names a recorded identity only by shared name while the "
+             "row's own stated child data contradicts that identity's recorded "
+             "birth/death data (default: withhold). Such a cell names some "
+             "other, unrecorded person; the guard records no parent-child edge "
+             "and no spouse edge between the row's two cells, keeps both Person "
+             "nodes with an INV-03 note, and logs one name-free ledger line. A "
+             "cell that states its own birth data, or a row that states no "
+             "child birth year, is untouched. Turning this off restores the "
+             "pre-M097 linking exactly",
+    )
+    parser.add_argument(
+        "--no-cross-row-family-guard", action="store_false",
+        dest="cross_row_family_guard", default=True,
+        help="Do not refuse a cross-row father/mother pairing in the exported "
+             "families (default: refuse). A family may connect a father cell "
+             "and a mother cell only when they co-occur in the same register "
+             "row or family-sheet block, or the graph already records their "
+             "marriage. Two parents reached through different rows are never "
+             "paired merely because one child carries an edge from each; each "
+             "row's own parent keeps its own family, both Person nodes and both "
+             "edges surviving. Turning this off restores the pre-M097 union of "
+             "every recorded parent exactly",
+    )
+    parser.add_argument(
+        "--no-atomic-row-attribution", action="store_false",
+        dest="atomic_row_attribution", default=True,
+        help="Do not refuse a parent-child edge whose row states no birth data "
+             "for the child while the child identity is dated by a different "
+             "row and the row names its parent only by name (default: refuse). "
+             "Such a row cannot prove its parents belong to the person the "
+             "other row dated, so it would parent one row's child from "
+             "another row's cells; the guard records no edge, keeps both "
+             "Person nodes with an INV-03 note, and leaves the child's date "
+             "intact. A row that states the child's own birth data, and a "
+             "child no other row dated, are untouched. Turning this off "
+             "restores the pre-M097 linking of the mixed-row shape exactly",
+    )
+    parser.add_argument(
+        "--no-register-variant-dedup", action="store_false",
+        dest="register_variant_dedup", default=True,
+        help="Do not rejoin two register volumes' transcriptions of one child "
+             "(default: rejoin). When a row states the same name, the same full "
+             "birth date, the same birth place and the same two parent names as "
+             "a child identity already minted in this run, the mention joins "
+             "that identity instead of minting a second one under its own "
+             "document-local suffix -- so a child transcribed twice keeps ONE "
+             "family instead of a full family plus a mother-only half family. "
+             "Exact canonical equality only: a differing day, a differing "
+             "place, a year-only date or a different parent pair never merge. "
+             "Turning this off restores the pre-M097 routing exactly",
+    )
+    parser.add_argument(
+        "--no-impossible-fact-withholding", action="store_false",
+        dest="impossible_fact_withholding", default=True,
+        help="Do not withhold an impossible stated fact (default: withhold). "
+             "A death DATE before the birth DATE and a birth year later than "
+             "the person's own dated children cannot belong to that person; "
+             "the pass withholds the FACT while keeping the person, the other "
+             "facts and the surviving edges (INV-03). A withheld parent-child "
+             "edge never suppresses an otherwise-supported death fact: the "
+             "death-before-family pass reads a withheld child's stated birth, "
+             "and a death-before-birth decision defers when the BIRTH is the "
+             "side the children prove false. Turning this off restores the "
+             "pre-M097 behaviour exactly (year-only death withhold only)",
+    )
+    parser.add_argument(
         "--no-day-level-birth-tolerance", action="store_false",
         dest="day_level_birth_tolerance", default=True,
         help="Do not tolerate a same-year day/month birth difference when "
@@ -771,6 +840,11 @@ def main(argv: list[str] | None = None) -> int:
         parent_statement_identity_guard=args.parent_statement_identity_guard,
         agreeing_suffix_rejoin=args.agreeing_suffix_rejoin,
         spouse_generation_conflict_guard=args.spouse_generation_conflict_guard,
+        ambiguous_parent_spouse_guard=args.ambiguous_parent_spouse_guard,
+        cross_row_family_guard=args.cross_row_family_guard,
+        atomic_row_attribution=args.atomic_row_attribution,
+        register_variant_dedup=args.register_variant_dedup,
+        impossible_fact_withholding=args.impossible_fact_withholding,
         residual_same_statement_merge=args.residual_same_statement_merge,
         day_level_birth_tolerance=args.day_level_birth_tolerance,
         verdict_migration=args.verdict_migration,
