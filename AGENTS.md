@@ -103,6 +103,29 @@ The data flow is one-directional: `site` → `parsing`
 reads `PersonGraph.lineage()` from `search_order.py`) →
 `gedcom_export`/`graph_export`/`csv_export`.
 
+`crawl.py` and `graph.py` are split by concern; `crawl.py` still holds the
+orchestrator (`run_crawl`, `process_search_hit`) and `graph.py` still holds
+the one `PersonGraph` class. Behind them:
+
+- `crawl_identity`, `crawl_register_rows`, `crawl_cell_resolution`,
+  `crawl_edge_withholding`, `crawl_gating` — free functions the crawl calls.
+  `crawl.py` re-imports them, so `crawl.<name>` still resolves, but a
+  `monkeypatch` on `crawl.<name>` only reaches calls made from `crawl.py`:
+  patch the module that calls the name.
+- `graph_identity_keys`, `graph_vital_agreement`, `graph_records` —
+  module-level helpers, constants and records. `graph_records.logger` is
+  pinned to the name `odessa_tool.graph`; the log consumers filter on it.
+- `PersonGraph` composes eight mixins: `graph_identity` (suffix
+  resolution), `graph_identity_merge` (post-crawl merge),
+  `graph_integrity` (structural checks, edge withholding),
+  `graph_reconciliation`, `graph_register_cells`, `graph_spouse_clusters`,
+  `graph_chronology`, `graph_families`. One class and one instance: they
+  share `self`, and any new mutation path still bumps the version counters.
+
+A new module on the identity path must be added to `_IDENTITY_PATH_MODULES`
+in `tests/test_invariants.py`, or the INV-02 guard does not see it. Audits
+of the graph's source read `person_graph_source()`, not a single file.
+
 Five invariants hold the design together; breaking one silently corrupts
 output rather than failing a test. `odessa_tool/invariants.py` is their
 one canonical home — each statement, its consequence, and (for INV-04)
@@ -117,7 +140,7 @@ where the guard for each one lives:
   `document_texts` and re-reads it for each later subject who turns it up
   (free — no request, no delay, no budget slot).
 - **INV-02, name-only identity matching** (`normalization.py`,
-  `graph.py`). No edit distance, ever — merging two real people is worse
+  `graph_identity.py`, `graph_identity_merge.py`). No edit distance, ever — merging two real people is worse
   than leaving duplicates for a human to merge in Gramps. Same-named
   people are split apart by birth data via
   `PersonGraph.resolve_identity_suffix`, not by guessing. The one merge
@@ -128,7 +151,7 @@ where the guard for each one lives:
   co-children, and no document records both — and it never compares names
   by similarity, distance or phonetic key.
 - **INV-03, a failed check rejects the edge, never the person**
-  (`sanity.py`, `graph.py`). Chronological (`sanity.py`) and structural
+  (`sanity.py`, `graph_integrity.py`). Chronological (`sanity.py`) and structural
   (`PersonGraph.check_structural_integrity`) checks both leave the person
   with a node and an explanatory note, and simply don't link or walk
   further from the rejected relationship.
