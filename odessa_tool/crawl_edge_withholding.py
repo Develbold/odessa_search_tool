@@ -1,7 +1,9 @@
 """Crawl-time spouse, marriage and parent-child edge withholding (INV-03: reject the edge, never the person)."""
 
 from __future__ import annotations
+
 import logging
+
 from . import sanity
 from .extraction import MarriageFact, ParentChildFact
 from .graph import MAX_DISTINCT_SPOUSES, PersonGraph

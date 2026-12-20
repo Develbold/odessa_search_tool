@@ -1,7 +1,9 @@
 """Register-row and family-block interpretation for the crawl (REG-FM rows)."""
 
 from __future__ import annotations
+
 import logging
+
 from . import sanity
 from .extraction import ParentChildFact, split_full_name
 from .graph import PersonGraph

@@ -1,6 +1,7 @@
 """The crawl's hop, generation and identity gates, and the phase-2 descendant seed."""
 
 from __future__ import annotations
+
 from .config import CrawlConfig
 from .graph import PersonGraph
 from .normalization import PersonKey, VariantTable, person_identity_key

@@ -1,7 +1,9 @@
 """Register mother-cell and father-cell resolution for the crawl."""
 
 from __future__ import annotations
+
 import logging
+
 from . import sanity
 from .extraction import split_full_name
 from .graph import PersonGraph

@@ -1,7 +1,9 @@
 """Candidate-endpoint identity resolution for the crawl (INV-02: name-keyed, never fuzzy)."""
 
 from __future__ import annotations
+
 import logging
+
 from . import sanity
 from .extraction import split_full_name
 from .graph import PersonGraph, _describe_conflict
