@@ -1,6 +1,8 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for AI coding agents working in this repository. This is the
+single canonical, tool-agnostic instruction file, consumed by Claude Code,
+local Ollama models, and any other coding agent. It replaces `CLAUDE.md`.
 
 `README.md` is the user-facing manual and is unusually complete — crawl
 semantics, the robots.txt decision, every CLI flag, the sanity-check
@@ -9,7 +11,7 @@ before changing behaviour; this file covers what it doesn't.
 
 ## Rules
 
-+ NEVER commit personal or private data to git. Personal data from user input is for testing ONLY 
++ NEVER commit personal or private data to git. Personal data from user input is for testing ONLY
 + NEVER push without user consent
 + INV-05 has a tracked pre-commit gate at `.githooks/pre-commit`. Enable it
   once per clone with `git config core.hooksPath .githooks` (per-clone
@@ -29,6 +31,27 @@ before changing behaviour; this file covers what it doesn't.
   and blocks on a match; the multi-token filter and lexicon suppression are
   deliberate (a corpus-wide bare-surname match is measured at 1,818 tree hits).
   A fresh clone has no list and the gate skips loudly.
++ When working in a git worktree, symlink the primary checkout's INV-05
+  watchlists (`personal_data_watchlist.txt`, `personal_relatives.txt`) into
+  the worktree root — never copy, never skip — or the personal-data
+  pre-commit/commit-msg gates run in skip-loudly mode. Do NOT symlink the
+  data directories (`.odessa_cache/`, `odessa_results/`): `git check-ignore`
+  refuses paths under a symlinked directory (exit 128, "beyond a symbolic
+  link"), so the INV-05 scanner would treat their contents as unignored
+  files and the guards would go red.
+
+## Commit & PR conventions
+
++ Every commit message ends with two git trailers as its final body lines:
+  `Coding-agent: <agent>` and `Model: <bare model id>`. `<agent>` is set
+  dynamically to the tool that actually generated the change — `gsd-pi`,
+  `gsd-path`, or `opencode` — and `Model` to the bare id of the model that
+  generated it. Append them after any existing trailers (e.g. `GSD-Task`);
+  never reword or remove existing text.
++ Every PR body ends with the same two lines as its footer.
++ Never add the agent or the model as the author or a co-author of a commit
+  or PR: authorship belongs to the human; the agent/model provenance lives
+  only in the two trailers.
 
 ## Commands
 
@@ -140,8 +163,9 @@ reprioritization call exists, and none should be added). Since D085 (M011/S04)
 `lineage()` classifies against per-version
 reachability sets recomputed lazily on graph mutation, so any new
 `PersonGraph` mutation path must bump the matching version counters
-(`identity_version`, `topology_version`) or both memos -- `SearchQueue`'s
-resolve memo included -- silently serve stale answers. A `resolve=None`/unclassifiable entry lands in the `unconnected`
+(`identity_version`, `topology_version`) or both memos — `SearchQueue`'s
+resolve memo included — silently serve stale answers. A
+`resolve=None`/unclassifiable entry lands in the `unconnected`
 tier, served last and never dropped — this preserves INV-03's shape (a
 failed check rejects the tier, never the entry). `bfs` is a single-tier
 deque inside the same `SearchQueue` class so all three strategies share one
@@ -186,7 +210,7 @@ the crawl, so keep it a pure observer.
   each with enough measured context to pick up cold. Closed findings live
   in `git log`, not here. Add to it rather than fixing an unrelated
   problem mid-task.
-- `open_problem.md` (untracked, repo root) — Hans's scratchpad of the
+- `open_problem.md` (untracked, repo root) — the operator's scratchpad of the
   bug currently being chased, usually real document text.
 - `docs/vital_record_formats.md` — survey of the register formats, only
   one of which (REG-FM, `registers.py`) is parsed.

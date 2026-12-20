@@ -3,7 +3,7 @@ per-version precompute's effect on it (M011/S04 T03).
 
 The walk's pop-time re-classification is load-bearing: SearchQueue.popleft()
 re-classifies every pending entry per pop (that re-classification IS the
-re-promotion mechanism; CLAUDE.md's search-ordering rules say no separate
+re-promotion mechanism; AGENTS.md's search-ordering rules say no separate
 reprioritization call exists and none should be added). Pre-S04, every such
 _classify call did the FULL work inline: one person_identity_key
 normalization + identity-index lookup, then -- when the name resolved to a

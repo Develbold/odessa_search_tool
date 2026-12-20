@@ -654,7 +654,7 @@ an ordinary edit: a tracked `.githooks/pre-commit` runs the tree scan,
 refuses a non-zero scan with the one-line remedy, and skips loudly when the
 uncommitted watchlist is absent (fresh clones must not be blocked). Enable
 it once per checkout with `git config core.hooksPath .githooks`; that step
-is documented in `CLAUDE.md`.
+is documented in `AGENTS.md`.
 
 Bounded verification for this closeout: the offline suite was run as
 `python3 -m pytest -q -k "not test_real_corpus_gate_pins_floor_and_baseline"`,
@@ -2420,7 +2420,7 @@ interface gained no flag, no config field, and no on-disk state.
   re-anchoring bump only `topology_version` and deliberately leave the
   resolve memo alone.
 
-The pop-time re-classification itself is UNCHANGED (CLAUDE.md's mechanism:
+The pop-time re-classification itself is UNCHANGED (AGENTS.md's mechanism:
 the tier is never stored, re-derived at pop): D085 shares only the
 computation per version. Boundaries untouched: crawl.py's enqueue gates
 and eligibility, INV-04's soft budget, strategy flag semantics, TIER_ORDER,
@@ -13401,7 +13401,7 @@ endpoints. The user-facing export outcome *does* change (death attribution, one
 identity per infant, withheld impossible children), but both README's and
 CLAUDE's tables track behaviour that has a **rollback switch**, and adding a row
 for a guard with no switch would misrepresent it as toggleable. No row in
-`README.md` and no flag/prose row in `CLAUDE.md` was therefore changed; this
+`README.md` and no flag/prose row in `AGENTS.md` was therefore changed; this
 assessment is the recorded confirmation, not a silent omission.
 
 **Companion closeout.** The gitignored operator review file for the pinned

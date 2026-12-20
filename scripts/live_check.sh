@@ -15,7 +15,7 @@
 # What it verifies, in order:
 #   1. crawl  -- the canonical test subject (Karl Stumpp, 1896-1982; see
 #                docs/test_subjects.md) completes a cheap single-category
-#                depth-1 run (the "cheap dev run" from CLAUDE.md)
+#                depth-1 run (the "cheap dev run" from AGENTS.md)
 #   2. cache  -- a re-run of the identical crawl completes with 0 live
 #                requests, everything served from .odessa_cache
 #                (the halt-on-miss protocol from the README's operator

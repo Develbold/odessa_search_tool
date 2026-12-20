@@ -1205,11 +1205,11 @@ was dropped by the contract rather than deferred by it.
 | requirement | what it demands | sections | implemented in |
 | --- | --- | --- | --- |
 | SCOPE-01 | hard exclusion at the single pop site, over the exact ring of section 2 | 2, 2.1, 3, 3.1, 10 | S02 |
-| SCOPE-02 | default-on with `--no-blood-eligibility-gate` as the field rollback, plus the CLAUDE.md boundary paragraph | 3.2, 10; boundary drafts sections 1 and 3 | S02 code, S04 landing |
+| SCOPE-02 | default-on with `--no-blood-eligibility-gate` as the field rollback, plus the AGENTS.md boundary paragraph | 3.2, 10; boundary drafts sections 1 and 3 | S02 code, S04 landing |
 | SCOPE-03 | the byproduct node with its row facts and one source note, never a search slot | 6, 6.1, 6.2 | S02 |
 | SCOPE-04 | the bounded one-hop affinal fallback and the per-ancestor completeness vocabulary | 7, 7.2, 7.3 | S02, completeness report in S04 |
 | CERT-01 | the certificate states its gate state and its scope counts, with the three-valued `gate_scope` | 8, 8.1, 8.2, 8.3 | S03 |
-| DOC-01 | the CLAUDE.md, README and ledger boundary language | boundary drafts sections 1 through 4 | S04 |
+| DOC-01 | the AGENTS.md, README and ledger boundary language | boundary drafts sections 1 through 4 | S04 |
 
 ### 14.3 Artifact index
 

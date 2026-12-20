@@ -4,7 +4,7 @@ All document bodies here are synthetic, reused from the small literals
 already established in tests/test_registers.py (the REG-FM register
 shape) and tests/test_crawl_document_reuse.py (the Koblenz family-sheet
 shape) rather than inventing new corpora, per this project's testing
-conventions (CLAUDE.md).
+conventions (AGENTS.md).
 """
 
 from __future__ import annotations
