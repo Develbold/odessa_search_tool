@@ -210,7 +210,7 @@ the crawl, so keep it a pure observer.
   each with enough measured context to pick up cold. Closed findings live
   in `git log`, not here. Add to it rather than fixing an unrelated
   problem mid-task.
-- `open_problem.md` (untracked, repo root) — Hans's scratchpad of the
+- `open_problem.md` (untracked, repo root) — the operator's scratchpad of the
   bug currently being chased, usually real document text.
 - `docs/vital_record_formats.md` — survey of the register formats, only
   one of which (REG-FM, `registers.py`) is parsed.
