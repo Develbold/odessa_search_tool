@@ -27,15 +27,15 @@ from odessa_tool.search_order import STRATEGIES
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _README_PATH = _REPO_ROOT / "README.md"
-_CLAUDE_PATH = _REPO_ROOT / "CLAUDE.md"
+_AGENTS_PATH = _REPO_ROOT / "AGENTS.md"
 
 
 def _readme() -> str:
     return _README_PATH.read_text(encoding="utf-8")
 
 
-def _claude_md() -> str:
-    return _CLAUDE_PATH.read_text(encoding="utf-8")
+def _agents_md() -> str:
+    return _AGENTS_PATH.read_text(encoding="utf-8")
 
 
 def _key_options_table() -> str:
@@ -206,14 +206,14 @@ def test_readme_states_both_bounds_still_apply():
 
 
 # ---------------------------------------------------------------------------
-# 4. CLAUDE.md names the module
+# 4. AGENTS.md names the module
 # ---------------------------------------------------------------------------
 
 
-def test_claude_md_names_search_order_module():
-    text = _claude_md()
+def test_agents_md_names_search_order_module():
+    text = _agents_md()
     assert "search_order.py" in text, (
-        "CLAUDE.md no longer names search_order.py in its architecture notes"
+        "AGENTS.md no longer names search_order.py in its architecture notes"
     )
 
 
