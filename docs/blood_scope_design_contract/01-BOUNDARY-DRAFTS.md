@@ -6,7 +6,7 @@ Every draft is counts, class names, flag spellings and repository paths only
 (INV-05): none quotes a person, a place, a document URL, a contact string or a
 query body.
 
-## 1. CLAUDE.md -- the eligibility-restriction paragraph (draft)
+## 1. AGENTS.md -- the eligibility-restriction paragraph (draft)
 
 Draft, not landed here. To be inserted in the Architecture section beside the
 existing "Ordering/eligibility boundary (maintenance rule)" paragraph, in that

@@ -126,7 +126,7 @@ appear in exactly one implemented plan's coverage.
   exclusion at pop time, re-classified as the graph grows mid-crawl).
 - **SCOPE-02**: The gate is default-on with a `--no-*` field rollback so the
   full traversal remains a deliberate operator choice; the ordering/eligibility
-  boundary is documented in CLAUDE.md as an eligibility *restriction* (the
+  boundary is documented in AGENTS.md as an eligibility *restriction* (the
   mirror of the documented ancestors-first expansion; the third bound
   alongside `max_tree_search_depth` and `max_generations`; `search_order.py`
   does not import `crawl`).
@@ -158,7 +158,7 @@ appear in exactly one implemented plan's coverage.
   still-ambiguous-after-fallback.
 
 ### Documentation (DOC)
-- **DOC-01**: CLAUDE.md gains the eligibility-restriction boundary paragraph;
+- **DOC-01**: AGENTS.md gains the eligibility-restriction boundary paragraph;
   README documents the certificate's gated scope; the ledger
   (`docs/open_tasks.md`) records the measured validation outcomes (counts
   only).
@@ -222,7 +222,7 @@ appear in exactly one implemented plan's coverage.
    verdict-migration cost (reanchor/backfill/carry-forward machinery).
 4. **Offline validation and records** — gated replay vs the standing corpus
    ancestor recall, the per-ancestor completeness report, boundary language
-   (CLAUDE.md), README certificate scope, ledger records.
+   (AGENTS.md), README certificate scope, ledger records.
 
 ## Measured baseline (counts only)
 
@@ -241,7 +241,7 @@ appear in exactly one implemented plan's coverage.
 
 ## File map (read before implementing)
 
-- `CLAUDE.md` — architecture, the five invariants, testing conventions, the
+- `AGENTS.md` — architecture, the five invariants, testing conventions, the
   ordering/eligibility boundary paragraph.
 - `odessa_tool/invariants.py` — INV-01..05 canonical statements.
 - `odessa_tool/search_order.py` — pop-time classification, `lineage()`,

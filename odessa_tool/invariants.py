@@ -1,8 +1,8 @@
 """The five architectural invariants named, in one place.
 
-`CLAUDE.md` describes five invariants that hold the crawl's design
+`AGENTS.md` describes five invariants that hold the crawl's design
 together, and the soft-budget bound in particular was written out in
-prose three times over (`CLAUDE.md`, `config.py`, `http_client.py`) with
+prose three times over (`AGENTS.md`, `config.py`, `http_client.py`) with
 nothing keeping the copies in sync. This module gives the five statements
 -- and the arithmetic that quantifies the fourth (INV-04's soft budget) --
 exactly one home, so `tests/test_invariants.py`'s guards have one source

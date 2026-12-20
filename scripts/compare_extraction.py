@@ -193,7 +193,7 @@ def render_report(
         lines.append("slowest_document: n/a")
 
     # ru_maxrss is kilobytes on Linux -- this project's only target
-    # platform (CLAUDE.md) -- not bytes as on macOS. Callers read it via
+    # platform (AGENTS.md) -- not bytes as on macOS. Callers read it via
     # resource.getrusage(resource.RUSAGE_SELF).ru_maxrss.
     lines.append(f"peak_rss_kb: {peak_rss_kb}")
 
