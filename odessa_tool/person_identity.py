@@ -259,43 +259,20 @@ def stable_person_id(
 class RegisterVariantIdentityKey:
     """The one-child key two register volumes can agree on (M097/S04, R191).
 
-    Two register volumes transcribe the same child.  Each row states the
-    same name, the same **full** birth date (year, month and day), the
-    same birth place and the same two parent names -- but the identity
-    suffix the engine mints for such a row is document-local (a volume
-    whose same-named rows are not separable keys the child on its parent
-    pair; a volume with one row of that name keys it on a birth-year
-    collision suffix, or on nothing at all), so the SAME child is minted
-    twice.  When one of the two rows' edges is then refused by an
-    ordinary gate, the second identity keeps only the other parent and
-    exports as a half family beside the child's real one.
+    Two register volumes transcribe the same child under two document-local
+    identity suffixes, so the same child is minted twice and one half can
+    export as a half family. This key is that missing cross-document
+    agreement, and nothing more: exact canonical equality of the record's
+    OWN stated fields -- the INV-02 name key, the stated FULL birth date,
+    the stated birth place, and the record's own two parent cells
+    canonicalized through the same name key. Every part is required;
+    partial evidence never merges anything (INV-02).
 
-    This key is that missing cross-document agreement, and nothing more:
-    exact canonical equality of the record's OWN stated fields --
-
-    - the INV-02 name key (:func:`normalization.person_identity_key`,
-      variant table and exact match only, never edit distance),
-    - the stated birth date, which must be a FULL date (a year-only or
-      month-only statement is the twin-ambiguous shape and is not a key),
-    - the stated birth place, folded through
-      :func:`normalization.normalize_place` (the same canonical form
-      identity suffixes use),
-    - the record's own two parent cells, each canonicalized through the
-      same name key and stored sorted, so the father-side and
-      mother-side facts of one row build the identical key.
-
-    Every part is required: a missing date component, a missing place or
-    a second parent that does not resolve leaves the mention without a
-    key at all, so partial evidence never merges anything (INV-02's
-    conservative side).
-
-    Residual limit, stated rather than hidden: two same-named children
-    of one couple recorded with the identical full birth date and place
-    (conceivable only as twins sharing a name) produce the same key.  That
-    is the same identical-content reading the sanctioned cross-document
-    row merge and the content stable id already make; the alternative --
-    splitting one transcribed-twice child on a source-noise difference --
-    is the defect this key exists to fix.
+    Residual limit, stated rather than hidden: two same-named children of
+    one couple recorded with the identical full birth date and place
+    (conceivable only as twins sharing a name) produce the same key. The
+    alternative -- splitting one transcribed-twice child on a source-noise
+    difference -- is the defect this key exists to fix.
     """
 
     given: str
@@ -307,7 +284,6 @@ class RegisterVariantIdentityKey:
 
     @property
     def name_key(self) -> tuple[str, str]:
-        """The INV-02 ``(given, surname)`` key, before disambiguation."""
         return (self.given, self.surname)
 
     def payload(self) -> str:

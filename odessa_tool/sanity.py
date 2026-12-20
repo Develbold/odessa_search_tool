@@ -154,16 +154,8 @@ def birth_after_children(
 
     The mirror image of :func:`death_date_precedes_birth_date`, applied to
     the other side of the same contradiction: a parent cannot be born after
-    the children they bore. The measured shape is a garbage birth year -- a
-    cell misaligned onto the wrong person, or a year belonging to another
-    generation -- while the children's own rows agree with each other:
-
-        father birth 1950, recorded children born 1900 and 1910
-
-    Under that stated birth every child edge is impossible, so the existing
-    chronological pass rejects the EDGES and keeps the birth. This predicate
-    is what lets the graph reject the fact instead (INV-03: reject the fact,
-    keep the person and the correct edges).
+    the children they bore. The measured shape is pinned by
+    ``tests/test_birth_after_children_withhold.py``.
 
     Deliberately positive-evidence-only, exactly like the rest of this
     module:

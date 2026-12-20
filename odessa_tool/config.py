@@ -451,107 +451,39 @@ class CrawlConfig:
     # restores the pre-M069 recording exactly. See README.md.
     spouse_generation_conflict_guard: bool = True
 
-    # M097/S01 (R188): the ambiguous parent-spouse guard's field rollback. A
-    # parent or spouse cell that carries no birth data of its own can only
-    # resolve to an already-recorded identity by shared name (INV-02: the
-    # name key, never edit distance). When the ROW's own stated content --
-    # the child's birth year -- contradicts that identity's recorded
-    # birth/death data, the cell names some other, unrecorded person: the
-    # guard withholds the parent-child edge and the spouse edge the same row
-    # would otherwise record between the two cells, keeps both Person nodes
-    # with a reviewable INV-03 note, and logs one name-free ledger line
-    # (reason code + person ids only). A cell that states its own birth data,
-    # or whose row states no child birth year, is untouched -- absence of
-    # evidence is not a contradiction. It is default-ON, so it needs a field
-    # rollback like ``--strategy bfs`` and ``--no-spouse-generation-
-    # conflict``: ``False`` restores the pre-M097 linking exactly. The flag
+    # M097/S01 (R188): the ambiguous parent-spouse guard's field rollback.
+    # Default-ON, so ``False`` restores the pre-M097 linking exactly; the flag
     # travels on the graph (``PersonGraph.ambiguous_parent_spouse_guard``) so
     # every resolve call reads one setting. See README.md.
     ambiguous_parent_spouse_guard: bool = True
 
     # M097/S02 (R189): the cross-row family grouping guard's field rollback.
-    # A register row states a child and its parents in independent cells, and
-    # a family sheet states the couple once for its block. When the crawl
-    # reaches one child through two DIFFERENT rows -- one row's father cell,
-    # another row's mother cell -- the graph holds a father edge and a mother
-    # edge whose source rows never state that pair together, and
-    # ``PersonGraph.families()`` used to union every recorded parent into one
-    # inferred FAM (the cross-row "frankenstein" couple). The guard groups a
-    # child's parents by the source scope their edges were quoted from (one
-    # register row, or one family-sheet block) and by recorded spouse pairs:
-    # two parents from different scopes are never paired unless the graph
-    # already records their marriage. Each row's own parent keeps its own
-    # family; both Person nodes and both parent-child edges survive (INV-03).
-    # It is default-ON, so it needs a field rollback like ``--strategy bfs``
-    # and ``--no-ambiguous-parent-spouse-guard``: ``False`` restores the
-    # pre-M097 union of every recorded parent exactly. The flag travels on the
-    # graph (``PersonGraph.cross_row_family_guard``) because ``families()`` is
+    # Default-ON, so ``False`` restores the pre-M097 union of every recorded
+    # parent exactly; the flag travels on the graph
+    # (``PersonGraph.cross_row_family_guard``) because ``families()`` is
     # where the grouping happens. See README.md.
     cross_row_family_guard: bool = True
 
     # M097/S03 (R190): the atomic per-row fact attribution guard's field
-    # rollback. When several same-named rows resolve onto one identity, the
-    # birth date and the parent identities must come from the same row(s). A
-    # parent-child row that states NO birth data for the child, while the
-    # child identity is dated by a DIFFERENT row, cannot prove its parents
-    # belong to the same person; when the row also names its parent only by
-    # name (no parent birth data of its own), the cell can only resolve to a
-    # same-named stranger -- or mint a fresh one -- so the guard refuses the
-    # parent-child edge: the child keeps the date it was given, an INV-03 note
-    # explains the refusal, both Person nodes stay, and nothing is exported as
-    # a family. A row that states the child's own birth data is atomic by
-    # itself (the ordinary gates own it), and a child no other row dated has
-    # no date to mix -- absence of evidence is never a refusal. It is
-    # default-ON, so it needs a field rollback like ``--strategy bfs`` and
-    # ``--no-cross-row-family-guard``: ``False`` restores the pre-M097 linking
-    # of the mixed-row shape exactly. The flag travels on the graph
+    # rollback. Default-ON, so ``False`` restores the pre-M097 linking of the
+    # mixed-row shape exactly; the flag travels on the graph
     # (``PersonGraph.atomic_row_attribution``) so the record-time site reads
     # one setting. See README.md.
     atomic_row_attribution: bool = True
 
-    # M097/S04 (R191): the register-variant (parent-pair+birth) identity
-    # key's field rollback. Two register volumes transcribe the same child;
-    # each row states the same name, the same FULL birth date, the same birth
-    # place and the same two parent names, but the identity suffix the engine
-    # mints is document-local (one volume keys the child on its parent pair,
-    # another on a birth-year collision suffix, or on nothing), so the SAME
-    # child becomes two identities. When one row's parent edge is refused by
-    # an ordinary gate, the second identity keeps only the other parent and
-    # exports as the mother-only half family the report shows beside the
-    # child's real family. With this on (the default) a child mention joins
-    # an identity already minted in this run whose stated content is exactly
-    # the same -- name key, full date, place and parent pair -- so the family
-    # stays one. Exact canonical equality only, and only every-part-complete
-    # rows derive a key at all, so a differing day, a differing place, a
-    # year-only date or a different parent pair never merge (INV-02). It is
-    # default-ON, so it needs a field rollback like ``--strategy bfs`` and
-    # ``--no-atomic-row-attribution``: ``False`` restores the pre-M097
-    # routing exactly (every mention mints or joins on its own document-local
-    # suffix). The flag travels on the graph
-    # (``PersonGraph.register_variant_dedup``) because the identity index
-    # lives there. See README.md.
+    # M097/S04 (R191): the register-variant (parent-pair+birth) identity key's
+    # field rollback. Default-ON, so ``False`` restores the pre-M097 routing
+    # exactly (every mention mints or joins on its own document-local suffix);
+    # the flag travels on the graph (``PersonGraph.register_variant_dedup``)
+    # because the identity index lives there. See README.md.
     register_variant_dedup: bool = True
 
     # M097/S05 (R192): the impossible-fact withholding's field rollback.
-    # Death-before-birth and birth-later-than-children are stated facts that
-    # cannot belong to the person. With this on (the default) they are
-    # flagged (``sanity.check_lifespan`` / ``sanity.check_birth_after_children``)
-    # and withheld from the export while the person, the other facts and the
-    # surviving edges stay (INV-03: reject the fact, never the person):
-    # ``PersonGraph._withhold_death_before_birth`` adds the full-DATE
-    # comparison to the existing year-only signal, and
-    # ``_retract_birth_contradicted_by_children`` withholds a birth its own
-    # dated children prove false. It also keeps a WITHHELD parent-child edge
-    # from suppressing an otherwise-supported death fact: the death-before-
-    # family pass reads a withheld child's stated birth before deciding the
-    # whole family postdates the death, and a death-before-birth decision
-    # defers when the BIRTH is the side the children prove false. It is
-    # default-ON, so it needs a field rollback like ``--strategy bfs`` and
-    # ``--no-register-variant-dedup``: ``False`` restores the pre-M097
-    # behaviour exactly (the year-only death withhold still runs; the
-    # birth retraction and the full-date comparison do not). The flag travels
-    # on the graph (``PersonGraph.impossible_fact_withholding``) because the
-    # reconcile passes live there. See README.md.
+    # Default-ON, so ``False`` restores the pre-M097 behaviour exactly (the
+    # year-only death withhold still runs; the birth retraction and the
+    # full-date comparison do not); the flag travels on the graph
+    # (``PersonGraph.impossible_fact_withholding``) because the reconcile
+    # passes live there. See README.md.
     impossible_fact_withholding: bool = True
 
     # M066/S03/T02: the review-verdict sidecar re-anchor hook's field

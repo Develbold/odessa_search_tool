@@ -34,7 +34,7 @@ Shapes:
   rollback flag.
 
 Every surname/given name is drawn from the committed synthetic pool (INV-05);
-all transport is stubbed and the on-disk cache is disabled.
+no transport and no on-disk cache are exercised.
 """
 
 from __future__ import annotations
