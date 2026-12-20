@@ -666,6 +666,29 @@ _IDENTITY_PATH_MODULES: list[Path] = [
     # M088/S01 alternate-surname derivation gate (derive_alternate_surname_subjects)
     # compares surnames exact-string only via person_identity_key.
     Path(__file__).parent.parent / "odessa_tool" / "crawl.py",
+    # graph.py and crawl.py were split into the modules below. The code that
+    # was on the identity path moved with them, so the guard follows it.
+    *(
+        Path(__file__).parent.parent / "odessa_tool" / f"{name}.py"
+        for name in (
+            "crawl_cell_resolution",
+            "crawl_edge_withholding",
+            "crawl_gating",
+            "crawl_identity",
+            "crawl_register_rows",
+            "graph_chronology",
+            "graph_families",
+            "graph_identity",
+            "graph_identity_keys",
+            "graph_identity_merge",
+            "graph_integrity",
+            "graph_reconciliation",
+            "graph_records",
+            "graph_register_cells",
+            "graph_spouse_clusters",
+            "graph_vital_agreement",
+        )
+    ),
 ]
 
 # The six library names D-02 names as fuzzy/edit-distance matchers.
