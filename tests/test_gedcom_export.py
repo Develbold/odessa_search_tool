@@ -546,9 +546,9 @@ def test_gedcom_place_enrichment_emits_coordinates_and_current_name(tmp_path: Pa
     write_gedcom(graph, out, min_confidence_for_structural_fam=0.5)
     text = out.read_text(encoding="utf-8")
 
-    assert "2 PLAC Neu Arcis\n3 MAP\n4 LATI N46.07722222\n4 LONG E29.50055556" in text
+    assert "2 PLAC Neu Arcis\n3 MAP\n4 LATI N46.0772\n4 LONG E29.5006" in text
     assert "3 NOTE current name: Vyshniaky" in text
-    assert "2 PLAC Friedenstal\n3 MAP\n4 LATI N46.05833333\n4 LONG E29.39444444" in text
+    assert "2 PLAC Friedenstal\n3 MAP\n4 LATI N46.0583\n4 LONG E29.3944" in text
     assert "3 NOTE current name: Myrnopillia" in text
 
 

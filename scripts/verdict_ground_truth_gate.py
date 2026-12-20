@@ -70,7 +70,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from odessa_tool.normalization import person_identity_key  # noqa: E402
-from odessa_tool.review_harness import load_review_export  # noqa: E402
+from odessa_tool.review_harness import ReviewExport, load_review_export  # noqa: E402
 from odessa_tool.review_verdicts import (  # noqa: E402
     RECALL_FACT_FIELDS,
     VerdictStore,
@@ -512,7 +512,7 @@ def load_gate_inputs(orig_index_path: Path | str, fresh_index_path: Path | str):
 # ----------------------------------------------------------------------
 
 
-def _fact_label(orig_export, fact) -> dict:
+def _fact_label(orig_export: ReviewExport, fact) -> dict[str, object]:
     """A name-bearing human label for a lost fact (report JSON only)."""
     kind = fact.kind
     if kind == "person":
@@ -540,7 +540,7 @@ def _fact_label(orig_export, fact) -> dict:
     }
 
 
-def _report_fact_label(orig_export, fact_id: str) -> dict:
+def _report_fact_label(orig_export: ReviewExport, fact_id: str) -> dict[str, object]:
     """The name-bearing label for a gate-resolved fact, keyed by the
     verdict's ``fact_id``.
 

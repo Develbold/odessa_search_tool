@@ -397,10 +397,10 @@ def _record_dated_death(
     is a war reference ("d. 1917 in WWI", "died 1943 in World War II"),
     a war death context instead of a fabricated place.
 
-    A war name after "in" is a context, never a place (INV-03's shape: the
-    check rejects the place, keeps the fact).  The verbatim remark is kept
-    as ``death_context_remark`` so the emitted PersonFact cites the exact
-    text the parser matched.  The war context carries the stated year (the
+    A war name after "in" is a context, never a place: the tail is
+    routed to a war reading rather than a fabricated death place.  The
+    verbatim remark is kept as ``death_context_remark`` so the emitted
+    PersonFact cites the exact text the parser matched.  The war context carries the stated year (the
     same ``DeathContext.year`` ``parse_war_death`` would read for
     "d. in WW 1917"), while the year also stays a dated ``death_year`` -- a
     dated death outranks the approximate war-period reading and is never
@@ -490,7 +490,7 @@ def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
 
 def _split_couple_summary_death(
     remarks: str,
-) -> tuple[str | None, str | None, str | None] | None:
+) -> tuple[str | None, str | None, str | None, DeathContext | None] | None:
     """Detect a *couple-summary* death remark: ``m. <spouse name>, d. <date>``.
 
     A family-group-sheet child row sometimes summarizes the child's
@@ -501,9 +501,13 @@ def _split_couple_summary_death(
     death (M047/S02 root cause), so this helper carves the couple-summary
     shape out before any field lands on the child's row.
 
-    Returns ``(spouse_name, death_year, death_place)`` only when a
-    non-date ``m.`` clause is *immediately* followed by a dated ``d.``
-    clause; otherwise ``None``. The date/name distinction is the same one
+    Returns ``(spouse_name, death_year, death_place, death_context)``
+    only when a non-date ``m.`` clause is *immediately* followed by a
+    dated ``d.`` clause; otherwise ``None``. When the dated tail names a
+    war instead of a place (``d. 1917 in WWI``), ``death_place`` is
+    ``None`` and ``death_context`` carries the war reading, so the
+    resolved spouse exports ``DATE`` + ``CAUS`` rather than a fabricated
+    ``2 PLAC WWI``. The date/name distinction is the same one
     ``_parse_remarks`` makes: the ``m.`` tail is a spouse name only when
     it does not look like a date (a ``m. 1 May 1925`` marriage-date
     remark must never be read as a spouse name, and a bare ``d. <date>``
@@ -529,12 +533,17 @@ def _split_couple_summary_death(
         parsed = _DATE_WITH_PLACE_RE.match(death_tail)
         if not parsed:
             continue
-        place = parsed.group("place")
-        return (
-            spouse_name,
-            parsed.group("date").strip(),
-            place.strip() if place else None,
-        )
+        death_date = parsed.group("date").strip()
+        place_text = (parsed.group("place") or "").strip() or None
+        war = war_reference(place_text) if place_text else None
+        if war is not None:
+            return (
+                spouse_name,
+                death_date,
+                None,
+                DeathContext(war=war, kind="died", year=death_date),
+            )
+        return (spouse_name, death_date, place_text, None)
     return None
 
 
@@ -681,6 +690,12 @@ class _PersonRow:
     spouse_remark_name: str | None = None
     spouse_death_year: str | None = None
     spouse_death_place: str | None = None
+    # A structured war-death reading of a couple-summary death (PR#52
+    # review): when the spouse's death remark tail names a war instead of
+    # a place ("m. <name>, d. 1917 in WWI"), ``spouse_death_place`` is
+    # None and this carries the DeathContext so the resolved spouse emits
+    # DATE + CAUS rather than a fabricated 2 PLAC WWI.
+    spouse_death_context: DeathContext | None = None
     # A CHILD row's NAME-ONLY marriage remark (M070/S04): the row says
     # "m. <name>" and the tail names a person rather than a date -- the
     # child married this person. Unlike ``spouse_remark_name`` this carries
@@ -863,6 +878,7 @@ def _row_from_fields(
     spouse_remark_name: str | None = None
     spouse_death_year: str | None = None
     spouse_death_place: str | None = None
+    spouse_death_context: DeathContext | None = None
     marriage_remark_name: str | None = None
     if remarks:
         joined_remarks = ", ".join(remarks)
@@ -891,9 +907,11 @@ def _row_from_fields(
         if not has_surname_column:
             couple_death = _split_couple_summary_death(joined_remarks)
             if couple_death is not None:
-                spouse_remark_name, spouse_death_year, spouse_death_place = couple_death
+                spouse_remark_name, spouse_death_year, spouse_death_place, spouse_death_context = couple_death
                 death_year = None
                 death_place = None
+                death_context = None
+                death_context_remark = None
             # The same children row can state the marriage WITHOUT stating
             # the spouse's death ("m. Lena (Helene)Unrath"): the mention-only
             # shape section 80's doubled marriage edge was minted from. The
@@ -911,6 +929,7 @@ def _row_from_fields(
         spouse_remark_name=spouse_remark_name,
         spouse_death_year=spouse_death_year,
         spouse_death_place=spouse_death_place,
+        spouse_death_context=spouse_death_context,
         marriage_remark_name=marriage_remark_name,
         emigration_destination=emigration_destination,
         emigration_suppressed_birth_place=emigration_suppressed_birth_place,
@@ -1908,7 +1927,7 @@ class SiblingFact:
 
 def _resolve_spouse_death_overrides(
     sheet: _FamilySheet,
-) -> dict[_PersonRow, tuple[str | None, str | None, _PersonRow]]:
+) -> dict[_PersonRow, tuple[str | None, str | None, DeathContext | None, _PersonRow]]:
     """Resolve child-row couple-summary remarks to the spouse rows they name.
 
     M047/S02: a child row's ``m. <spouse name>, d. <date>`` remark names the
@@ -1920,7 +1939,8 @@ def _resolve_spouse_death_overrides(
     right Person instead of leaving it unattributed or putting it back on
     the child.
 
-    Returns a map ``spouse_row -> (death_year, death_place, child_row)``.
+    Returns a map ``spouse_row -> (death_year, death_place, death_context,
+    child_row)``.
     Only an *unambiguous* resolution is recorded: exactly one husband/wife
     row on this sheet must share the remark name's identity key. Zero
     matches (a spouse named nowhere on the sheet) or two-plus (two rows
@@ -1951,7 +1971,7 @@ def _resolve_spouse_death_overrides(
         candidate_rows.append(row)
 
     variant_table = _default_variant_table()
-    overrides: dict[_PersonRow, tuple[str | None, str | None, _PersonRow]] = {}
+    overrides: dict[_PersonRow, tuple[str | None, str | None, DeathContext | None, _PersonRow]] = {}
     for child in sheet.children:
         if not child.spouse_remark_name:
             continue
@@ -1967,11 +1987,16 @@ def _resolve_spouse_death_overrides(
         if len(matches) != 1:
             continue
         target = matches[0]
-        death = (child.spouse_death_year, child.spouse_death_place, child)
+        death = (
+            child.spouse_death_year,
+            child.spouse_death_place,
+            child.spouse_death_context,
+            child,
+        )
         existing = overrides.get(target)
         if existing is None:
             overrides[target] = death
-        elif existing[:2] != death[:2]:
+        elif existing[:3] != death[:3]:
             # Two child rows name the same spouse with different deaths --
             # no deterministic winner, so withhold (INV-03).
             del overrides[target]
@@ -2240,7 +2265,7 @@ def _family_sheet_candidates(
         # row in all four branches, so the override cannot drift between
         # them. Keyed on the frozen row object itself.
         spouse_death_overrides: dict[
-            _PersonRow, tuple[str | None, str | None, _PersonRow]
+            _PersonRow, tuple[str | None, str | None, DeathContext | None, _PersonRow]
         ] = {}
 
         def fact(
@@ -2269,15 +2294,19 @@ def _family_sheet_candidates(
             # the death -- not the spouse row that merely receives it.
             death_year = row.death_year
             death_place = row.death_place
+            death_context = row.death_context
             spouse_death = spouse_death_overrides.get(row)
             if spouse_death is not None:
-                override_year, override_place, override_row = spouse_death
+                override_year, override_place, override_context, override_row = spouse_death
                 if death_year is None and override_year is not None:
                     death_year = override_year
                     row_evidence["death_year"] = override_row.raw or ""
                 if death_place is None and override_place is not None:
                     death_place = override_place
                     row_evidence["death_place"] = override_row.raw or ""
+                if death_context is None and override_context is not None:
+                    death_context = override_context
+                    row_evidence["death_context"] = override_row.raw or ""
             # D074 record-context: fed only when this row states no birth
             # data of its own (own data always wins), keyed from the row's
             # own name cells -- its surname cell, or the family surname for
@@ -2300,7 +2329,7 @@ def _family_sheet_candidates(
                         identity_suffix, is_subject,
                         document_url=document_url, evidence=row_evidence,
                         context_birth_year=context_birth_year, context_birth_place=context_birth_place,
-                        death_context=row.death_context,
+                        death_context=death_context,
                         emigration_destination=row.emigration_destination,
                         emigration_year=row.emigration_year,
                     )
@@ -2331,7 +2360,7 @@ def _family_sheet_candidates(
                         identity_anchor=anchor,
                         document_url=document_url,
                         evidence=row_evidence,
-                        death_context=row.death_context,
+                        death_context=death_context,
                         emigration_destination=row.emigration_destination,
                         emigration_year=row.emigration_year,
                     )
@@ -3461,7 +3490,14 @@ _PERSON_ROW_BOOL_FIELDS = (
     "name_cell_blanked",
 )
 
-_PERSON_ROW_FIELDS = _PERSON_ROW_STR_FIELDS + ("death_context",) + _PERSON_ROW_BOOL_FIELDS
+#: The ``_PersonRow`` fields whose value is ``DeathContext | None``. Like
+#: the str/bool tables, explicit so a newly added DeathContext-typed field
+#: cannot slip through unserialized.
+_PERSON_ROW_DEATH_CONTEXT_FIELDS = ("death_context", "spouse_death_context")
+
+_PERSON_ROW_FIELDS = (
+    _PERSON_ROW_STR_FIELDS + _PERSON_ROW_DEATH_CONTEXT_FIELDS + _PERSON_ROW_BOOL_FIELDS
+)
 
 _COUPLE_FIELDS = (
     "husband",
@@ -3549,10 +3585,11 @@ def _person_row_to_dict(row: _PersonRow) -> dict:
     payload: dict[str, object] = {
         name: getattr(row, name) for name in _PERSON_ROW_STR_FIELDS
     }
-    context = row.death_context
-    payload["death_context"] = (
-        None if context is None else _death_context_to_dict(context)
-    )
+    for name in _PERSON_ROW_DEATH_CONTEXT_FIELDS:
+        context = getattr(row, name)
+        payload[name] = (
+            None if context is None else _death_context_to_dict(context)
+        )
     for name in _PERSON_ROW_BOOL_FIELDS:
         payload[name] = getattr(row, name)
     return payload
@@ -3565,10 +3602,11 @@ def _person_row_from_dict(data: object) -> _PersonRow:
         name: _optional_cache_str(payload.get(name), what=f"person row {name}")
         for name in _PERSON_ROW_STR_FIELDS
     }
-    raw_context = payload.get("death_context")
-    values["death_context"] = (
-        None if raw_context is None else _death_context_from_dict(raw_context)
-    )
+    for name in _PERSON_ROW_DEATH_CONTEXT_FIELDS:
+        raw_context = payload.get(name)
+        values[name] = (
+            None if raw_context is None else _death_context_from_dict(raw_context)
+        )
     for name in _PERSON_ROW_BOOL_FIELDS:
         values[name] = _required_cache_bool(
             payload.get(name, False), what=f"person row {name}"

@@ -20,10 +20,17 @@ from __future__ import annotations
 import json
 import unicodedata
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 from importlib import resources
 
 _ENRICHMENT_PATH = resources.files("odessa_tool") / "data" / "place_enrichment.json"
+
+# GEDCOM 5.5.1 declares ``LATI``/``LONG`` as ``{Size=5:8}``: the emitted
+# value (cardinal + degrees + decimal) must stay within 8 characters, so the
+# dataset's full-precision strings ("N46.07722222", 12 chars) are rounded
+# to 4 places ("N46.0772") -- ~11 m, far finer than a village lookup needs.
+_COORDINATE_PLACES = 4
 
 
 def place_key(name: str) -> str:
@@ -37,20 +44,38 @@ def place_key(name: str) -> str:
     return " ".join(unicodedata.normalize("NFC", name).casefold().split())
 
 
+def _round_coordinate(value: str) -> str:
+    """Round a sign-less decimal string to at most ``_COORDINATE_PLACES``.
+
+    Values already within the cap pass through unchanged (no zero padding,
+    so ``"46.5"`` stays ``"46.5"``, never ``"46.5000"``).  ``Decimal``
+    quantizes exactly -- no float round-trip.
+    """
+    value = value.strip()
+    if "." not in value:
+        return value
+    _, frac_part = value.split(".", 1)
+    if len(frac_part) <= _COORDINATE_PLACES:
+        return value
+    quant = Decimal("0." + "0" * (_COORDINATE_PLACES - 1) + "1")
+    return str(Decimal(value).quantize(quant, rounding=ROUND_HALF_UP))
+
+
 def _format_coordinate(value: str, positive: str, negative: str) -> str:
-    """Prefix a decimal coordinate with its cardinal direction.
+    """Prefix a rounded decimal coordinate with its cardinal direction.
 
     GEDCOM 5.5.1 ``LATI``/``LONG`` are decimal degrees prefixed with one of
     the four cardinal letters (N/S/E/W); the dataset stores signed decimals
-    with no prefix.  String-based so the dataset's exact digits survive
-    without a float round-trip.
+    with no prefix.  The decimal part is rounded to
+    ``_COORDINATE_PLACES`` so the emitted value conforms to the standard's
+    ``{Size=5:8}`` element size.
     """
     value = value.strip()
-    if value.startswith("-"):
-        return f"{negative}{value[1:]}"
-    if value.startswith("+"):
-        return f"{positive}{value[1:]}"
-    return f"{positive}{value}"
+    is_negative = value.startswith("-")
+    if value.startswith("-") or value.startswith("+"):
+        value = value[1:]
+    cardinal = negative if is_negative else positive
+    return f"{cardinal}{_round_coordinate(value)}"
 
 
 @dataclass(frozen=True)
@@ -72,11 +97,32 @@ class PlaceEnrichment:
         return _format_coordinate(self.long, "E", "W")
 
 
+def _optional_str(value: object, field: str) -> str | None:
+    """A curated-dataset field must be a string or absent -- anything else
+    is a malformed dataset row and fails here as a checkable ``ValueError``
+    rather than an ``AttributeError`` deep inside the GEDCOM writer."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"place_enrichment.json {field} is not a string: {value!r}")
+    return value
+
+
 @lru_cache(maxsize=1)
-def _load_enrichment() -> dict[str, dict]:
+def _load_enrichment() -> dict[str, PlaceEnrichment]:
     with _ENRICHMENT_PATH.open(encoding="utf-8") as fh:
         data = json.load(fh)
-    return {place_key(row["canonical"]): row for row in data["places"]}
+    rows: dict[str, PlaceEnrichment] = {}
+    for row in data["places"]:
+        canonical = _optional_str(row.get("canonical"), "canonical")
+        if not canonical:
+            raise ValueError("place_enrichment.json row has no canonical")
+        rows[place_key(canonical)] = PlaceEnrichment(
+            current_name=_optional_str(row.get("current_name"), "current_name"),
+            lat=_optional_str(row.get("lat"), "lat"),
+            long=_optional_str(row.get("long"), "long"),
+        )
+    return rows
 
 
 def enrichment_for(place: str) -> PlaceEnrichment | None:
@@ -88,12 +134,9 @@ def enrichment_for(place: str) -> PlaceEnrichment | None:
     """
     if not place:
         return None
-    row = _load_enrichment().get(place_key(place))
-    if row is None:
+    enrichment = _load_enrichment().get(place_key(place))
+    if enrichment is None:
         return None
-    current_name = row.get("current_name")
-    lat = row.get("lat")
-    long = row.get("long")
-    if not (current_name or lat or long):
+    if not (enrichment.current_name or enrichment.lat or enrichment.long):
         return None
-    return PlaceEnrichment(current_name=current_name, lat=lat, long=long)
+    return enrichment

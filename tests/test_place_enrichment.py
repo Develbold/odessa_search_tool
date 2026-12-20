@@ -181,16 +181,18 @@ def test_lookup_resolves_a_canonical_spelling_to_coordinates_and_current_name() 
     row = enrichment_for("Neu Arcis")
     assert row is not None
     assert row.current_name == "Vyshniaky"
-    assert row.latitude() == "N46.07722222"
-    assert row.longitude() == "E29.50055556"
+    assert row.latitude() == "N46.0772"
+    assert row.longitude() == "E29.5006"
 
 
 def test_lookup_resolves_a_variant_spelling_to_the_same_row() -> None:
     from odessa_tool.place_enrichment import enrichment_for
 
     # The E2 key form collapses case and whitespace differences (not
-    # spelling differences -- those are normalized to the canonical spelling
-    # by ``normalize_place`` before a place reaches the GEDCOM writer).
+    # spelling differences -- those are resolved to the canonical spelling
+    # by ``canonical_place``, the group's first-listed spelling, in the
+    # merge paths; ``normalize_place`` only yields the comparison form,
+    # never the exported spelling).
     canonical = enrichment_for("Neu Arcis")
     assert enrichment_for("neu arcis") == canonical
     assert enrichment_for("  Neu   Arcis  ") == canonical

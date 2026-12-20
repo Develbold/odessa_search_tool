@@ -26,6 +26,7 @@ from odessa_tool.extraction import (
     _split_fields,
     extract_relatives,
 )
+from odessa_tool.models import DeathContext
 
 _COUPLE_REMARK = "m. Johann Morgenbach, d. Dec 1929"
 _SHEET_URL = "https://example.invalid/tannenfeld_sheet.txt"
@@ -56,13 +57,23 @@ def _labelled_row(fields: str, sex: str):
 
 def test_split_couple_summary_death_returns_spouse_and_death():
     assert _split_couple_summary_death(_COUPLE_REMARK) == (
-        "Johann Morgenbach", "Dec 1929", None,
+        "Johann Morgenbach", "Dec 1929", None, None,
     )
 
 
 def test_split_couple_summary_death_carries_place():
     assert _split_couple_summary_death("m. Johann Morgenbach, d. Dec 1929 in Wittenberg") == (
-        "Johann Morgenbach", "Dec 1929", "Wittenberg",
+        "Johann Morgenbach", "Dec 1929", "Wittenberg", None,
+    )
+
+
+def test_split_couple_summary_death_reads_war_as_context():
+    """A war tail ("d. 1917 in WWI") is a context, never a fabricated place."""
+    assert _split_couple_summary_death("m. Johann Morgenbach, d. 1917 in WWI") == (
+        "Johann Morgenbach",
+        "1917",
+        None,
+        DeathContext(war="World War I", kind="died", year="1917"),
     )
 
 
@@ -228,6 +239,30 @@ def test_spouse_death_place_is_attributed_with_the_year():
     spouses = _named(_facts(text), "Johann Morgenbach")
     assert spouses and spouses[0].death_year == "Dec 1929"
     assert spouses[0].death_place == "Wittenberg"
+
+
+def test_spouse_war_death_is_attributed_as_context_not_place():
+    """A couple-summary war death lands on the spouse as DATE + context,
+    never as a fabricated ``2 PLAC WWI``, and never on the child."""
+    text = _MULTI_COUPLE_SHEET.replace(
+        "m. Johann Morgenbach, d. Dec 1929",
+        "m. Johann Morgenbach, d. 1917 in WWI",
+    )
+    spouses = _named(_facts(text), "Johann Morgenbach")
+    assert spouses and spouses[0].death_year == "1917"
+    assert spouses[0].death_place is None
+    assert spouses[0].death_context is not None
+    assert spouses[0].death_context.war == "World War I"
+    assert spouses[0].death_context.kind == "died"
+    assert spouses[0].death_context.year == "1917"
+
+    # The child stays death-free: no dated death, no war context.
+    children = _named(_facts(text), "Rosine Tannenfeld")
+    assert children
+    assert all(
+        pf.death_year is None and pf.death_place is None and pf.death_context is None
+        for pf in children
+    )
 
 
 def test_spouse_row_that_states_its_own_death_keeps_it():

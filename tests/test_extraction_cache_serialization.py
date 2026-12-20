@@ -25,6 +25,7 @@ from odessa_tool.extraction import (
     _COUPLE_FIELDS,
     _FAMILY_SHEET_FIELDS,
     _PERSON_ROW_BOOL_FIELDS,
+    _PERSON_ROW_DEATH_CONTEXT_FIELDS,
     _PERSON_ROW_STR_FIELDS,
     _Couple,
     _FamilySheet,
@@ -93,7 +94,7 @@ def test_person_row_serializer_covers_every_dataclass_field():
     declared = (
         set(_PERSON_ROW_STR_FIELDS)
         | set(_PERSON_ROW_BOOL_FIELDS)
-        | {"death_context"}
+        | set(_PERSON_ROW_DEATH_CONTEXT_FIELDS)
     )
     assert declared == {f.name for f in fields(_PersonRow)}
 

@@ -334,8 +334,8 @@ current name -- which has no standard GEDCOM tag -- is a `NOTE` with a
 ```
 2 PLAC Neu Arcis
 3 MAP
-4 LATI N46.07722222
-4 LONG E29.50055556
+4 LATI N46.0772
+4 LONG E29.5006
 3 NOTE current name: Vyshniaky
 ```
 
