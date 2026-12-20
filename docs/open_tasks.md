@@ -13501,3 +13501,258 @@ was the false positive. `--audit` is pool-clean again (0 findings).
 (the verdict gate runs green inside the suite, no excluded file). Both INV-05
 gates clean over the tree: watchlist scan 0 hits, exact full-names gate 0 hits
 across 3552 names in 1 surface.
+
+
+## 117. Backlog (findings): a reviewed-correct gen-3 ancestor edge that flips on and off across runs, a red verdict gate, a migrated infant death, and a replay that under-reaches the live run (2026-12-20)
+
+Findings from investigating why the pinned subject's
+`*_blood_spouse_parents_closure.ged` has been oscillating between ~180 and ~860
+individuals. The headline turned out **not** to be "the last two milestones
+inflated the export": the deciding edge is operator-reviewed **correct** and has
+been toggling on and off across nine runs since 2026-12-07. Counts, degrees,
+dates, xrefs, verdicts, reason codes and field names only -- no subject, person,
+place, URL or document text (INV-05). Every export and sidecar this reads is
+gitignored operator state.
+
+### 117.1 The whole count swing is one gen-3 ancestor couple, and the edge is reviewed-correct
+
+Nine canonical runs, each the operator's live crawl writing to the results dir.
+"gen-3 edge" is the parent-child edge from a gen-3 couple to the subject's
+gen-2 ancestor:
+
+| run date | tree depth | budget | gen-3 edge | closure `.ged` |
+| --- | ---: | ---: | --- | ---: |
+| 2026-12-07 | 1 | 5000 | **yes** | 605 |
+| 2026-12-08 | 1 | 5 | no | 304 |
+| 2026-12-09 | 1 | 5000 | no | 308 |
+| 2026-12-10 | 2 | 5000 | **yes** | 945 |
+| 2026-12-11 | 1 | 5000 | no | 320 |
+| 2026-12-15 | 1 | 5000 | no | 232 |
+| 2026-12-16 | 1 | 5000 | **yes** | 858 |
+| 2026-12-17 | 1 | 5000 | no | 176 |
+| 2026-12-20 | 1 | 5000 | **yes** | 831 |
+
+Restricting to the seven runs at identical parameters (depth 1, budget 5000,
+`--max-generations 5`, `--max-docs-per-person` default), the edge flips **four
+times**. The crawl is otherwise stable: the base graph stays ~4500 people
+throughout, so the swing is entirely in the blood classification.
+
+Recomputing the blood set offline from the exported GEDCOMs as *(ancestors
+within `max_generations`) + (all their descendants)* reproduces the tool's own
+census exactly -- **95** for 2026-12-17 and **362** for 2026-12-20 -- and
+isolates the cause to two nodes:
+
+- edge absent: 6 ancestors (2 parents, 4 grandparents), max blood degree 5-6.
+- edge present: 8 ancestors, `great-grandparent` entering the degree census for
+  the first time, max blood degree 8.
+
+That gen-3 couple has **324** descendants in the graph, which is the whole
+95 -> 362 blood delta; the spouse and spouse-parent closure layer then carries
+176 -> 831. The correlation is exact across all nine runs.
+
+**The edge is correct, and the operator already said so.** The review sidecar
+carries `verdict=correct` recorded 2026-12-05 for both parent-child facts into
+the gen-2 ancestor (stable keys `<gen3 father> / <gen2 son>|parent-child|` and
+`<gen3 mother> / <gen2 son>|parent-child|`). The documentary record agrees:
+three parsed register rows state the child with a full birth date, birth place
+and **both** parent cells; a marriage row and the generation spacing (1809 ->
+1842 -> 1876 -> 1908 -> 1924 -> 1937, no telescoping) are consistent.
+
+So the open task is **not** "stop adding these people". It is: **a
+reviewed-correct ancestor edge is non-deterministically present, and its absence
+silently drops 267 blood relatives and ~655 closure individuals.** An export the
+operator cannot reproduce is not a deliverable. This is the highest-value item
+in this section.
+
+Secondary, operator-facing: there is no bound on blood *degree* in the exports
+(`--max-generations` bounds only how far the crawl climbs, and its own help text
+says an ancestor above the bound is still recorded when a searched relative's
+document names them), so one additional ancestor generation multiplies the
+closure by ~4.7x with no knob to size it.
+
+### 117.2 The cache-only replay harness under-reaches the live run at the same commit
+
+Measured at HEAD (`dc99a5f`), `scripts/reexport_cache_only.py` with
+`--max-tree-search-depth 1 --max-generations 5 --max-requests 5000
+--gedcom-export-all --on-miss abort` into a fresh output dir, twice:
+
+| | replay A | replay B | the same-commit live run |
+| --- | ---: | ---: | ---: |
+| cache hits / misses / live requests | 12323 / 0 / 0 | 12323 / 0 / 0 | 11233 / - / 144 |
+| review documents stored | 802 | 802 | 1035 |
+| base graph individuals | 4510 | 4510 | 4481 |
+| blood relatives | 83 | 83 | 362 |
+| closure `.ged` individuals | **189** | **189** | **831** |
+| gen-3 edge | absent | absent | present |
+
+Two readings, both load-bearing:
+
+1. **HEAD is deterministic under replay.** A and B agree exactly, so 117.1's
+   flip-flop is not run-to-run noise inside one commit.
+2. **The replay is not equivalent to the live run.** It reaches 802 of the live
+   run's 1035 documents and exports 189 where the live run exports 831. The
+   difference is not cache coverage -- the replay has *more* cache hits and zero
+   misses.
+
+One identified contributor: **recall seeding reads the review-verdict sidecar
+out of the output dir.** The live run logs `15 live recall(s) -> 0 seeded (13
+not re-seeded: already present)`; a replay into a fresh dir has no sidecar and
+seeds nothing. Copying the sidecar into the replay dir changes the log to `15
+live recall(s) -> 13 seeded search subject(s)` and the replay then **aborts on a
+cache miss** -- the seeded subjects need documents the warm cache does not hold.
+So the replay is reachable in exactly two shapes, neither matching the live run:
+without the sidecar it under-reaches, with it the warm cache is insufficient.
+
+**Why this matters beyond this subject:** section 116's entire acceptance
+methodology is cache-only replay. If a replay in a fresh dir measures a
+materially smaller graph than the operator's export, then every acceptance
+census taken that way describes a different graph than the one that ships. The
+recipe needs to pin the sidecar (and the cache warmed for its seeds) or the
+measurements need re-reading. The 189 the replay produces is also suspiciously
+close to the ~180 the operator has been treating as the target, which is worth
+checking before anyone "fixes" the count.
+
+### 117.3 The verdict-ground-truth gate is RED on `main`
+
+`tests/test_verdict_ground_truth_gate_real.py::test_real_corpus_gate_pins_floor_and_baseline`
+fails against the current operator corpus:
+
+```
+incorrect_reported=23 grew past the pinned baseline 22
+```
+
+Measured directly via `scripts/verdict_ground_truth_gate.py` (zero-request
+replay, `--on-miss abort`): `correct_found=8921 correct_lost=0
+incorrect_reported=23 recalls_found=15 recalls_open_work=0 recalls_failed=0
+unknown_facts=82`. The floor is green (`correct_lost=0`, and `correct_found`
+8921 is well above the pinned 7721 floor); only the **ceiling** is breached.
+
+All 23 are relationship edges: **14 parent-child + 9 sibling**, against the
+baseline note's "13 parent-child, 9 sibling". So the growth is exactly **one
+parent-child edge**. The ceiling was last re-pinned 21 -> 22 on 2026-12-18.
+
+The failure is **pre-existing on `main`** and is a property of the current
+operator export, not of any tracked change: it reads `odessa_results/` and the
+golden baseline only.
+
+Not yet attributed. Five of the reviewed-wrong parent-child facts share one
+stable key (a same-named child-to-gen-2-ancestor pair), which is the same name
+pair involved in 117.5, but the baseline tree's count for that key was not
+measured, so the +1 is **not** pinned to it. Measuring the 2026-12-17 tree's
+`incorrects` list for that key is the next step; the gate already emits the
+name-free per-fact list that makes it auditable.
+
+### 117.4 The derived sibling edges off that attachment are operator-marked incorrect
+
+The same review sidecar carries `verdict=incorrect` with the operator comment
+**"not part of the evidence text"** for sibling edges between the gen-2 ancestor
+and three of the gen-3 couple's other children (recorded 2026-12-05). The
+parent-child edges from the same attachment are marked **correct** (117.1).
+
+So the objection is not to the parentage -- it is that a *sibling* relation was
+asserted where the evidence text shown in review states only parent cells. The
+sibling is a derivation from two children sharing a parent pair, and the export
+presents it with the row evidence of a fact the row does not state.
+
+The sidecar is not internally consistent here: the same sibling pair also
+carries a later `verdict=correct` recorded from the other anchor person the same
+day. Any fix must start by resolving what the operator actually intends for
+derived siblings, not by changing the derivation.
+
+**Shape of the fix (undesigned):** either stop emitting derived siblings as
+first-class facts with borrowed row evidence, or label them as derived
+(parent-pair-derived) so review can judge them as derivations. Either way the
+9 sibling entries in 117.3's ceiling are implicated.
+
+### 117.5 An infant's death date migrated to a same-named person, not a split
+
+Correction to a first reading: this is **not** an identity split. The count of
+same-named identities in that family region is 13 in both exports. What changed
+is which identity carries a death:
+
+| | 2026-12-17 | 2026-12-20 |
+| --- | --- | --- |
+| identity b. 25 Feb 1871 (the infant, parents recorded) | `BIRT 25 FEB 1871` + `DEAT 27 FEB 1871` | `BIRT 25 FEB 1871`, **no** `DEAT` |
+| identity b. 1857 (no parents recorded) | no `DEAT` | **`DEAT 27 FEB 1871`** |
+
+A two-day infant death moved off the infant it belongs to and onto a same-named
+person born fourteen years earlier, where it reads as a death at age 13. Neither
+identity carries a note explaining the move. This regresses the M094/S02
+birth+death fold recorded in section 116 defect (b), whose contract is that a
+dead infant exports **once** with both `BIRT` and `DEAT`.
+
+Adjacent, same couple: their children now span a spouse-pair family (8) plus a
+separate single-parent family (2), where the 2026-12-17 export had 10 in the
+spouse-pair family. That is the intended *shape* of the M097/S02 cross-row
+family guard (each row's own parent keeps its own family), so the question is
+whether a recorded spouse pair should re-absorb its own single-parent remnants
+at export time -- the guard already exempts parents the graph records as
+spouses, and this is the child-side mirror of that exemption.
+
+**Suspected sites (unverified, no bisect run):** the M094/S02 fold window and
+the death-row attribution corroboration predicate for the migrated death;
+`PersonGraph._family_parent_groups` for the family fragmentation.
+
+### 117.6 A `label-straddles-cut` refusal drops a corroborating primary row
+
+`label-straddles-cut` is a known refusal class (section 1). The new measured
+fact is its cost on this subject. Refusal reason counts, 2026-12-20 run:
+
+| reason code | lines |
+| --- | ---: |
+| `no-header` | 7266 |
+| `multi-section` | 787 |
+| `kind-undecidable` | 135 |
+| `combined-father-mother-column` | 104 |
+| `label-straddles-cut` | 91 |
+| `kind-disagrees` | 50 |
+| `too-few-header-tokens` | 10 |
+
+The 91 `label-straddles-cut` lines cover **4 distinct documents**. One is a
+primary birth register stating the gen-2 ancestor's birth row **with both parent
+cells** plus two siblings under the same parent pair -- i.e. independent
+corroboration of 117.1's edge. It is fetched and stored, then refused with
+`rows=0` / `refusal=no-parser-registered`, and appears in no `SOUR` of the
+resulting identity.
+
+This also starves a tie-break. That identity's birth day is stated two ways --
+by register rows and by one *derived family-sheet* `father:` cell six days
+apart -- and the day-level birth tolerance resolves it by plurality over source
+documents:
+
+```
+Sources disagree on birth date (day differs): '<day A>' (2 sources),
+'<day B>' (1 source) -- keeping the plurality value. Verify against the
+source documents.
+```
+
+Three weaknesses, all measured here: the vote counts documents rather than
+independent witnesses (the two winners are two volumes transcribing one parish
+register); it ignores source rank (the loser is a derived compilation, the
+winners primary register rows); and the day drift it adjudicates is the corpus
+house style, not a signal -- the same couple's other children differ by days
+between two volumes in four cases (24 vs 28 Jun 1881, 6 vs 16 Apr 1884, 13 vs 18
+Feb 1875, 17 vs 18 Jan 1872). With the refused document counted the evidence is
+3-1; the rule saw 2-1. It picked the right value for the wrong reason, and the
+inverted shape (a derived sheet duplicated into two files against one register
+volume) would discard the primary register.
+
+Refusing a document whose columns cannot be cut honestly stays correct (INV-03);
+fabricating a parent is strictly worse than dropping a row. What is wrong is
+that the refusal is DEBUG-only while it changes a tie-break outcome.
+
+### 117.7 What this record does not claim
+
+- **No commit is pinned for anything here.** No bisect was run. 117.1's edge
+  predates the last two milestones by two weeks and flips repeatedly, so a
+  single-commit cause is unlikely for it.
+- 117.1's correctness verdict rests on the operator's own 2026-12-05 `correct`
+  verdicts plus a documentary reading of the stored sources. It is the best
+  reading of this corpus, not proof.
+- 117.2 identifies recall seeding as *a* contributor to the replay/live gap,
+  not as the whole of it: seeding accounts for 13 search subjects, and the gap
+  is 233 documents.
+- 117.3's +1 is measured but **not attributed**.
+- 117.5's family-fragmentation half is a judgement about export shape, not a
+  demonstrated data error. The migrated death **is** a regression against a
+  contract section 116 already records.
