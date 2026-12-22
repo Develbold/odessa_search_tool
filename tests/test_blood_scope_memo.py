@@ -5,7 +5,7 @@ source of truth: the ring is blood plus affinal plus the recorded parents of
 affinal people (SPEC section 2), memoized per graph on the two existing D085
 counters (SPEC section 5.1). These tests pin the six obligations of SPEC
 section 13.2 -- the oracle agreement, the mutation-path invalidation (with the
-mutator list re-derived from the live ``graph.py`` source, never hardcoded),
+mutator list re-derived from the live ``PersonGraph`` source, never hardcoded),
 the one-hop shape, the degenerate root, the read-only contract, and the
 single-entry counts view.
 
@@ -17,7 +17,6 @@ here touches the network or the on-disk cache.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 import pytest
 
@@ -26,11 +25,10 @@ from odessa_tool.graph import PersonGraph
 from odessa_tool.kinship import blood_scope_counts, blood_scope_ids
 from odessa_tool.models import Evidence, Relationship
 from odessa_tool.normalization import load_variant_table
-from tests.test_blood_scope_contract import _mutation_sites
+from tests.test_blood_scope_contract import _mutation_sites, person_graph_source
 
 VARIANTS = load_variant_table()
 LOG = logging.getLogger("test_blood_scope_memo")
-GRAPH_PATH = Path(__file__).resolve().parents[1] / "odessa_tool" / "graph.py"
 DOC_URL = "https://example.invalid/synthetic-scope.txt"
 
 
@@ -142,8 +140,8 @@ def test_scope_memo_matches_oracle() -> None:
 # ---------------------------------------------------------------------------
 
 def _audited_mutators() -> set[str]:
-    """The incrementing methods of the live ``graph.py`` (SPEC 5.2 audit)."""
-    _sites, methods = _mutation_sites(GRAPH_PATH.read_text(encoding="utf-8"))
+    """The incrementing methods of the live ``PersonGraph`` source (SPEC 5.2 audit)."""
+    _sites, methods = _mutation_sites(person_graph_source())
     return methods
 
 
@@ -328,7 +326,8 @@ _SCENARIOS = {
 
 
 def test_scenario_map_covers_the_audited_mutators() -> None:
-    """A new bump site added to ``graph.py`` fails here until it is classified.
+    """A new bump site in any ``PersonGraph`` module fails here until it is
+    classified.
 
     This is the re-derivation half of the obligation: the parametrized test
     below is generated from the source, so an unclassified mutator can never

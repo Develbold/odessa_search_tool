@@ -439,7 +439,7 @@ class CrawlConfig:
     # structural, from the sources themselves: the two grooms share a
     # canonical surname, stand ancestor/descendant of each other in the
     # recorded parent-child graph, and both marriages state a year within
-    # ``graph.MAX_SPOUSE_GENERATION_YEAR_DELTA`` (one). The guard then
+    # ``graph_records.MAX_SPOUSE_GENERATION_YEAR_DELTA`` (one). The guard then
     # withholds the later union -- no ``record_marriage``, no spouse edge,
     # both grooms and the bride keep their Person nodes, each of the three
     # carries an INV-03 reviewable note naming the collision, and one

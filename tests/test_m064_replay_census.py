@@ -34,8 +34,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_blood_scope_contract import person_graph_source
+
 _SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "m064_replay_census.py"
-_GRAPH_PATH = Path(__file__).resolve().parent.parent / "odessa_tool" / "graph.py"
 
 _PEOPLE_COLUMNS = [
     "id", "stable_id", "given_name", "surname", "other_given_names",
@@ -728,11 +729,11 @@ def test_note_markers_match_the_graph_guard_notes():
     guard reworded without updating this instrument would silently zero the
     count, so the markers are pinned against the graph source."""
     mod = _load_script()
-    graph_source = _GRAPH_PATH.read_text(encoding="utf-8")
+    graph_source = person_graph_source()
     assert mod.NOTE_MARKERS  # the instrument has not lost its markers
     for label, marker in mod.NOTE_MARKERS:
         assert marker in graph_source, (
-            f"the {label!r} marker no longer matches odessa_tool/graph.py"
+            f"the {label!r} marker no longer matches the PersonGraph source"
         )
 
 

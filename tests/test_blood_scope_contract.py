@@ -1,7 +1,8 @@
 """Offline tracer for the blood-scoped traversal eligibility contract (M093/S01).
 
 This file reads only tracked artefacts: the design contract under
-``docs/blood_scope_design_contract/`` and ``odessa_tool/graph.py``. It never
+``docs/blood_scope_design_contract/`` and every module that defines part of
+``PersonGraph`` (see ``person_graph_source``). It never
 reads ``.gsd/`` or ``.planning/``. Its job is to prove the contract readable
 end-to-end: the SPEC's fixed section tree, the pinned vocabularies, the
 fixed-order scope-artefact keys, the failure-mode/obligation cross-reference,
@@ -10,18 +11,34 @@ and the mutation-path audit re-derived from the live graph source.
 
 from __future__ import annotations
 
+import inspect
 import re
 from pathlib import Path
+
+from odessa_tool.graph import PersonGraph
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SPEC_PATH = REPO_ROOT / "docs" / "blood_scope_design_contract" / "01-SPEC.md"
 BOUNDARY_PATH = REPO_ROOT / "docs" / "blood_scope_design_contract" / "01-BOUNDARY-DRAFTS.md"
-GRAPH_PATH = REPO_ROOT / "odessa_tool" / "graph.py"
 
 
 def _read(path: Path) -> str:
     assert path.is_file(), f"missing tracked contract artefact: {path}"
     return path.read_text(encoding="utf-8")
+
+
+def person_graph_source() -> str:
+    """Source text of every odessa_tool module that defines part of
+    ``PersonGraph``: the class's own module and each mixin it composes.
+    Audits over "the graph source" read this, so a method moving between
+    those modules neither hides it from the audit nor needs the audit edited."""
+    paths: list[Path] = []
+    for cls in PersonGraph.__mro__:
+        if cls.__module__.startswith("odessa_tool."):
+            path = Path(inspect.getsourcefile(cls))
+            if path not in paths:
+                paths.append(path)
+    return "\n".join(_read(path) for path in paths)
 
 
 def _spec_section(spec: str, number: int) -> str:
@@ -182,7 +199,8 @@ def test_every_failure_mode_test_is_also_a_named_phase_two_obligation() -> None:
 
 
 def _mutation_sites(graph_source: str) -> tuple[dict[str, dict[str, int]], set[str]]:
-    """Map counter -> method -> increment count, re-derived from graph.py."""
+    """Map counter -> method -> increment count, re-derived from the
+    ``PersonGraph`` source the caller passes in."""
     sites: dict[str, dict[str, int]] = {"identity": {}, "topology": {}}
     current_method: str | None = None
     for line in graph_source.splitlines():
@@ -207,7 +225,7 @@ def test_mutation_path_audit_matches_the_live_graph_source() -> None:
     assert len(section_52) == 2, "SPEC is missing section 5.2"
     body = section_52[1].split("### 5.3", 1)[0]
 
-    sites, methods = _mutation_sites(_read(GRAPH_PATH))
+    sites, methods = _mutation_sites(person_graph_source())
     identity_sites = sum(sites["identity"].values())
     topology_sites = sum(sites["topology"].values())
     total_sites = identity_sites + topology_sites

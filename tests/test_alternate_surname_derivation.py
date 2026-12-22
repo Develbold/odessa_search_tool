@@ -20,7 +20,7 @@ variant of it; the variant tables are built inline, never real family data.
 
 from __future__ import annotations
 
-from odessa_tool import crawl
+from odessa_tool import crawl, crawl_identity
 from odessa_tool.models import Person
 from odessa_tool.normalization import VariantTable
 
@@ -84,7 +84,7 @@ def test_two_spellings_of_one_alternate_yield_one_subject(monkeypatch):
     spellings that resolve to one canonical alternate surname produce one
     terminal subject, not two."""
     monkeypatch.setattr(
-        crawl, "MAX_ALTERNATE_SURNAME_SUBJECTS_PER_PERSON", 5,
+        crawl_identity, "MAX_ALTERNATE_SURNAME_SUBJECTS_PER_PERSON", 5,
     )
     person = _person(
         surname="Weber",
@@ -115,7 +115,7 @@ def test_output_is_sorted_deterministically(monkeypatch):
     the enqueue sequence (and every byte-identical rollback comparison) is
     stable."""
     monkeypatch.setattr(
-        crawl, "MAX_ALTERNATE_SURNAME_SUBJECTS_PER_PERSON", 3,
+        crawl_identity, "MAX_ALTERNATE_SURNAME_SUBJECTS_PER_PERSON", 3,
     )
     person = _person(
         surname="Weber",
