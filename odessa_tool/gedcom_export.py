@@ -35,6 +35,7 @@ from .kinship import (
     kinship_of,
 )
 from .models import FactStatement, Person, Relationship
+from .normalization import is_placeholder_name_cell
 from .place_enrichment import enrichment_for
 from .war_death import UNSTATED_WAR
 
@@ -667,14 +668,23 @@ def write_gedcom(
         xref = indi_xref[person.id]
         lines.append(f"0 {xref} INDI")
         # D-10: emit the appropriate GEDCOM name form based on which parts are present.
-        g_esc = _escape(person.primary_given)
+        # A placeholder given name means "never named" (e.g. a stillbirth),
+        # so render the surname-only form. Rendering only: ``display_name``
+        # keeps the placeholder because the verdict stable key is built from
+        # it (docs/open_tasks.md section 120.2).
+        g_esc = (
+            "" if is_placeholder_name_cell(person.primary_given)
+            else _escape(person.primary_given)
+        )
         s_esc = _escape(person.primary_surname)
         if g_esc and s_esc:
             name_val = f"{g_esc} /{s_esc}/"
         elif s_esc:
             name_val = f"/{s_esc}/"
-        else:
+        elif g_esc:
             name_val = f"{g_esc} //"
+        else:
+            name_val = "//"
         _add_text(lines, 1, "NAME", name_val)
         # Additive custom tag (D150): GEDCOM importers ignore unknown
         # _-prefixed attributes, while a cross-crawl tool can bind this

@@ -74,6 +74,10 @@ from odessa_tool.review_harness import ReviewExport, load_review_export  # noqa:
 from odessa_tool.review_verdicts import (  # noqa: E402
     RECALL_FACT_FIELDS,
     VerdictStore,
+    # The same duck-typed accessor stable_key_for_fact reads its facts
+    # through, so the ambiguity census classifies a fact exactly as the key
+    # computation does rather than re-deriving the shape.
+    _attr_or_key,
     stable_key_for_fact,
     store_path_for_index,
 )
@@ -214,6 +218,13 @@ class GateResult:
     # report.
     incorrects: list = field(default_factory=list)
     recall_details: list = field(default_factory=list)
+    # Facts sharing one verdict stable key; reported, never acted on -- see
+    # ``census_stable_key_ambiguity``.
+    ambiguous_keys: int = 0
+    ambiguous_facts: int = 0
+    # Name-free ambiguity records: {"kind", "field", "facts"}. Never a name, a
+    # value or the key itself -- the key embeds the owners' display names.
+    ambiguities: list = field(default_factory=list)
 
     @property
     def floor_green(self) -> bool:
@@ -366,6 +377,65 @@ def _classify_recall(orig_export, fresh: ExportFacts, rec: dict) -> tuple[str, s
     return "failed", "unknown-recall-kind"
 
 
+def census_stable_key_ambiguity(export: ReviewExport) -> tuple[dict, dict]:
+    """Build the ``stable_key -> fact`` map and census where it is ambiguous.
+
+    ``review_verdicts.stable_key_for_fact`` keys a fact on its owner's
+    display name (for a relationship, the sorted name pair) plus the field
+    and value.  It carries no birth data, no stable person id and no
+    parentage, so facts about two *different* same-named pairs -- which the
+    pair-aware identity split keeps apart -- compute the same key.
+
+    The map stays last-write-wins: refusing to resolve a colliding key would
+    turn facts the gate finds into ``correct_lost`` and red the floor gate.
+    The ambiguity is counted so an ``incorrect_reported`` movement can be
+    checked against it (docs/open_tasks.md section 120.2; section 118.3's
+    "five facts share one stable key" is this shape).
+
+    Returns ``(by_stable_key, census)`` where census is counts-only::
+
+        {"ambiguous_keys", "ambiguous_facts", "details"}
+
+    ``details`` holds one ``{"kind", "field", "facts"}`` record per colliding
+    key, sorted for deterministic output.  Never a name, a value or the key
+    itself -- the key embeds the owners' display names (INV-05).
+    """
+    grouped: dict[str, list[object]] = {}
+    for fact in export.facts_by_id.values():
+        key = stable_key_for_fact(fact)
+        if key:
+            grouped.setdefault(key, []).append(fact)
+
+    by_stable_key = {key: facts[-1] for key, facts in grouped.items()}
+
+    details = []
+    for _key, facts in grouped.items():
+        if len(facts) < 2:
+            continue
+        head = facts[0]
+        entry = _attr_or_key(head, "entry") or {}
+        kind = _attr_or_key(head, "kind")
+        # Label the key by the field it was built from: a warning's key uses
+        # the literal "warning", since its entry carries only ``text``.
+        if kind == "warning":
+            field_name = "warning"
+        else:
+            field_name = entry.get("field") or entry.get("type") or ""
+        details.append({
+            "kind": kind if isinstance(kind, str) else "",
+            "field": field_name if isinstance(field_name, str) else "",
+            "facts": len(facts),
+        })
+    details.sort(key=lambda r: (r["kind"], r["field"], -r["facts"]))
+
+    census = {
+        "ambiguous_keys": len(details),
+        "ambiguous_facts": sum(r["facts"] for r in details),
+        "details": details,
+    }
+    return by_stable_key, census
+
+
 def evaluate_gate(
     orig_export,
     fresh_export,
@@ -396,14 +466,14 @@ def evaluate_gate(
     as an unknown fact instead of judging a different fact."""
     fresh_facts = build_export_facts(fresh_export)
     # stable_key -> FactEntry over the fresh export, so a verdict recorded
-    # against a shifted fact_id still resolves to the same content.
-    fresh_by_stable_key: dict[str, object] = {}
-    for fresh_fact in fresh_export.facts_by_id.values():
-        key = stable_key_for_fact(fresh_fact)
-        if key:
-            fresh_by_stable_key[key] = fresh_fact
+    # against a shifted fact_id still resolves to the same content. The census
+    # records where that map is ambiguous without changing it (section 120).
+    fresh_by_stable_key, ambiguity = census_stable_key_ambiguity(fresh_export)
 
     result = GateResult()
+    result.ambiguous_keys = ambiguity["ambiguous_keys"]
+    result.ambiguous_facts = ambiguity["ambiguous_facts"]
+    result.ambiguities = ambiguity["details"]
     for fact_id, rec in sorted(resolved.items()):
         verdict = rec.get("verdict")
         if verdict not in ("correct", "incorrect"):
@@ -576,6 +646,14 @@ def format_report_json(
         # GateResult.as_counts() dict, so the CLI report and the golden
         # baseline cannot drift (INV-05: name-free either way).
         "counts": result.as_counts(),
+        # Deliberately OUTSIDE "counts": that dict is pinned against the
+        # golden baseline and must not grow (the write_run_summary
+        # precedent). Counts and kinds only (section 120).
+        "stable_key_ambiguity": {
+            "ambiguous_keys": result.ambiguous_keys,
+            "ambiguous_facts": result.ambiguous_facts,
+            "details": result.ambiguities,
+        },
         "losses": [
             {**loss, "fact": _report_fact_label(orig_export, loss["fact_id"])}
             for loss in result.losses
@@ -622,6 +700,20 @@ def format_lost_field_breakdown(result: GateResult) -> str:
     return ", ".join(f"{label}={counts[label]}" for label in sorted(counts))
 
 
+def format_ambiguity_breakdown(result: GateResult) -> str:
+    """``kind/field=keys`` for each ambiguous stable-key shape, sorted.
+
+    Name-free: the fact kind and the field/edge-type label only, never the
+    key, an owner name or a value."""
+    if not result.ambiguities:
+        return "none"
+    counts: dict[str, int] = {}
+    for record in result.ambiguities:
+        label = f"{record.get('kind') or '?'}/{record.get('field') or '?'}"
+        counts[label] = counts.get(label, 0) + 1
+    return ", ".join(f"{label}={counts[label]}" for label in sorted(counts))
+
+
 def format_report_text(result: GateResult) -> str:
     """The name-free console summary -- the lines recorded in
     docs/open_tasks.md (INV-05)."""
@@ -639,6 +731,18 @@ def format_report_text(result: GateResult) -> str:
         lines.append(
             f"verdict-ground-truth gate: correct-not-evaluable={result.correct_not_evaluable} "
             "(partial-name facts, D-08 -- reported, not required)"
+        )
+    if result.ambiguous_keys:
+        # Only when there is ambiguity, so a clean corpus prints the same
+        # lines it always did. Counts and kinds only -- the key itself embeds
+        # the owners' display names (INV-05).
+        lines.append(
+            "verdict-ground-truth gate: "
+            f"ambiguous-stable-keys={result.ambiguous_keys} "
+            f"ambiguous-facts={result.ambiguous_facts} "
+            f"kinds={format_ambiguity_breakdown(result)} "
+            "(one key names several facts -- resolution is export-order "
+            "dependent; reported, not acted on)"
         )
     if result.warnings_correct or result.warnings_incorrect:
         lines.append(
