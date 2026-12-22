@@ -13817,3 +13817,89 @@ that the refusal is DEBUG-only while it changes a tie-break outcome.
 - 118.5's family-fragmentation half is a judgement about export shape, not a
   demonstrated data error. The migrated death **is** a regression against a
   contract section 116 already records.
+
+## 118. Backlog (finding): one outlier sibling birth year withholds a correct parent-child edge -- `max(sibling_years)` is not outlier-robust (2026-12-22)
+
+`PersonGraph._child_predates_parent_family` (`odessa_tool/graph.py`) bounds a
+parent's birth window from the birth years of that parent's *other* children,
+and reduces them with `latest_family = max(sibling_years)`. A single wrong
+sibling year -- a transcription typo in the corpus, parsed faithfully -- moves
+the floor far enough forward to reject every correctly dated earlier child of
+the same parent. Counts, years, bound names and field names only; no subject,
+person, place, URL or document text (INV-05).
+
+### 118.1 The arithmetic
+
+Measured instance: a family-sheet child row states a birth 125 years after the
+year its siblings and its own family block imply (the source states it; the
+parser read it correctly -- this is not a parse defect). The row sits in a
+*different* family block of a multi-family document than the parent whose
+sibling set it reached.
+
+For one parent/child pair in that family (parent's stated birth 1809, child's
+stated birth 1844, a 35y gap the direct `check_parent_child` accepts cleanly):
+
+| sibling set | floor (mother 52y / father 75y bound) | vs. latest possible parent birth (1832) | verdict |
+| --- | ---: | ---: | --- |
+| with the outlier year present | 1937 / 1914 | floor is later | **edge withheld** |
+| outlier removed (latest real sibling 1864) | 1812 / 1789 | floor is earlier | edge admitted |
+
+The bound constants are `MAX_MOTHER_CHILD_GAP_YEARS` (52),
+`MAX_FATHER_CHILD_GAP_YEARS` (75) and `MIN_PARENT_CHILD_GAP_YEARS` (12) in
+`odessa_tool/sanity.py`; the 52y/75y figures the withhold note prints are what
+identified this predicate as the one that fired.
+
+### 118.2 Blast radius, measured at the commit where it was live
+
+Two exports of the same subject at one commit, parameters identical:
+
+| | export 1 | export 2 |
+| --- | ---: | ---: |
+| `other recorded children` withholds | 70 | 97 |
+| of those, driven by the single outlier row | 6 | **36** |
+| withholds citing a sibling >90y after the child | 6 | 36 |
+
+Ten distinct children of one parent (stated births 1829, 1832, 1835, 1837,
+1840, 1842, 1844, 1846, 1849, 1864) were withheld from that parent on the
+strength of the one outlier. The outlier's own node ends the run disconnected
+-- its edge is withheld too, but only after it has bounded the window.
+
+### 118.3 A second, separable point: the call site is wider than the docstring
+
+The docstring scopes this predicate to the shape where the parent has **no**
+stated birth year ("the measured shape has none on the parent"), and the
+sibling-derived bound is the only available evidence. The call site does not
+gate on that: it runs the predicate for every parent whose direct
+`check_parent_child` returns no violation. In the measured instance the parent
+had a stated birth year 35 years before the child's -- consistent, and accepted
+by the direct check -- and the sibling-derived bound overrode it.
+
+### 118.4 Status: latent, not live
+
+The predicate is unchanged (a pickaxe search for `sibling_years` across the
+range is empty) and `max(sibling_years)` is still present on `main`. What
+changed is its input: the identity/family-fusion work stopped the cross-block
+mis-attachment that put the outlier into that parent's sibling set. At `main`
+the same source row is still fetched and the same person still minted, yet
+**zero** withholds cite that year and zero cite any sibling more than 90 years
+after the child.
+
+So this is hardening against the next outlier, not a repair of a current
+defect. Any corpus row with a mistyped year re-arms it, and the corpus is
+transcribed by hand.
+
+### 118.5 Shape of a fix (undesigned)
+
+Both parts would ship default-on with a `--no-*` field rollback, per the usual
+posture:
+
+1. **Gate the fallback on the parent having no usable stated birth year** --
+   the documented intent. When the parent's own stated birth is already
+   consistent with the child, a sibling-derived bound can only subtract.
+2. **For the genuinely undated-parent case, drop siblings whose own stated year
+   is impossible for that parent before reducing.** Pure arithmetic over stated
+   years; no name comparison of any kind, so INV-02 is untouched.
+
+Either way INV-03's posture is already correct and must stay: the withhold
+keeps both people and writes a note naming the bound it used, which is the only
+reason this was findable from an export.
