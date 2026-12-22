@@ -107,6 +107,7 @@ from .models import DeathContext, RelationCandidate
 from .months import MONTH_NAME_RE, MONTH_ONLY_RE
 from .normalization import (
     PersonKey,
+    is_placeholder_name_cell,
     load_variant_table,
     normalize_name,
     normalize_place,
@@ -675,11 +676,15 @@ def _section_lines(lines: list[str], kind: str) -> list[str]:
 def _father_cell_is_name(cell: str) -> bool:
     """R010's name-shape check for a register Father cell.
 
-    A cell is not a name when it contains a digit (a bare 4-digit birth
-    year, or a transcription artefact such as "1848?" -- either way the
-    cell cannot name a person) or when it is a single word carrying a dot
-    ("Kbl.", "N.R." -- a place or comment abbreviation, and the dot is how
-    the registers mark one). Everything else is treated as name-shaped:
+    A cell is not a name when it holds a placeholder the transcriber wrote
+    for an unknown parent ("?", "no entry", a ``___`` fill run -- the
+    vocabulary ``normalization.is_placeholder_name_cell`` owns, shared with
+    the family-sheet parser so the two cannot drift), when it contains a
+    digit (a bare 4-digit birth year, or a transcription artefact such as
+    "1848?" -- either way the cell cannot name a person), or when it is a
+    single word carrying a dot ("Kbl.", "N.R." -- a place or comment
+    abbreviation, and the dot is how the registers mark one). Everything
+    else is treated as name-shaped:
     whether a two-word cell names a father is decided separately by the
     surname rule in ``_Row.father_name``, which is an ambiguity refusal,
     not a non-name one. The all-caps shape the survey script also flags
@@ -689,6 +694,8 @@ def _father_cell_is_name(cell: str) -> bool:
     """
     cell = cell.strip()
     if not cell:
+        return False
+    if is_placeholder_name_cell(cell):
         return False
     if re.search(r"\d", cell):
         return False
@@ -859,7 +866,15 @@ class _Row:
 
     def mother_name(self) -> str | None:
         """The mother cell states her maiden surname outright
-        ("Mueller, Christiana"), so nothing has to be inferred."""
+        ("Mueller, Christiana"), so nothing has to be inferred.
+
+        A placeholder cell names nobody. The comma rule below already
+        refuses the bare tokens (none carries a comma), so this guard is
+        belt-and-braces against a future layout whose placeholder does --
+        the register and family-sheet parsers drifting apart on exactly
+        this vocabulary is what section 119 records."""
+        if is_placeholder_name_cell(self.mother):
+            return None
         m = re.match(r"^([^,]+),\s*(.+)$", self.mother.strip())
         if not m:
             return None
@@ -1611,6 +1626,8 @@ class _RegPRow:
         slash form the father's surname never appears on his own side, so
         any multi-word father cell is withheld rather than guessed at.
         """
+        if is_placeholder_name_cell(self.father):
+            return None
         words = self.father.split()
         if len(words) == 1:
             return f"{words[0]} {self.surname}"
@@ -1619,7 +1636,11 @@ class _RegPRow:
     def mother_name(self) -> str | None:
         """The mother's full name: her stated maiden surname, already
         recovered in "Given Surname" order at parse time. Nothing is
-        inferred -- the Parents cell states her surname outright."""
+        inferred -- the Parents cell states her surname outright.
+
+        A placeholder side of the Parents cell names nobody."""
+        if is_placeholder_name_cell(self.mother):
+            return None
         return self.mother or None
 
 

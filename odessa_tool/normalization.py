@@ -51,6 +51,40 @@ def _discover_local_variants_path() -> Path | None:
     return None
 
 
+#: Tokens a transcriber writes where a name belonged, meaning "this cell is
+#: unknown", not "the person is called this". Compared case-insensitively
+#: against the whole stripped cell, never against part of a name.
+PLACEHOLDER_NAME_TOKENS = frozenset({"no entry", "unknown", "n/a", "none", "?"})
+
+#: A BLANK name cell: a run of fill characters where a name belonged (two or
+#: more, so a lone hyphen inside text is unaffected).
+_BLANK_NAME_CELL_RE = re.compile(r"^(?:_{2,}|[-\u2013\u2014]{2,})$")
+
+
+def is_placeholder_name_cell(cell: str | None) -> bool:
+    """True when a name cell holds no name.
+
+    Either a :data:`PLACEHOLDER_NAME_TOKENS` token or a blank fill run --
+    a judgement about the cell's *shape*, never a guess about the name
+    (INV-02: no similarity matching of any kind happens here).
+
+    This lives in ``normalization`` rather than in either parser because
+    both the family-sheet parser (``extraction``) and the register parser
+    (``registers``) must refuse the identical vocabulary, and they import
+    each other only at function scope. Keeping one definition here is what
+    stops them drifting: the register parser accepted ``?`` as a name for
+    as long as they each owned a copy (docs/open_tasks.md section 119).
+    """
+    if cell is None:
+        return False
+    cell = cell.strip()
+    if not cell:
+        return False
+    if cell.lower() in PLACEHOLDER_NAME_TOKENS:
+        return True
+    return bool(_BLANK_NAME_CELL_RE.match(cell))
+
+
 @lru_cache(maxsize=1)
 def _strip_combining_table() -> dict[int, None]:
     """Deletion table mapping every code point with a non-zero Unicode
