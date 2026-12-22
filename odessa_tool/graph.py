@@ -479,7 +479,7 @@ class PersonGraph(
         satisfiable from content alone for that population.
 
         Not fixable from content without a payload migration or name
-        comparison (INV-02); see docs/open_tasks.md section 120.4. A consumer
+        comparison (INV-02); see docs/open_tasks.md section 120.3. A consumer
         needing exact identity uses ``P<n>`` within a run.
 
         Counts only -- never an id, a name or a value (INV-05)::

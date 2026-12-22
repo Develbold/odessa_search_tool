@@ -1,6 +1,6 @@
 # Milestone draft: export reproducibility, the red verdict gate, and derived-fact provenance
 
-Draft implementation plan for `docs/open_tasks.md` section 117. Not scheduled.
+Draft implementation plan for `docs/open_tasks.md` section 118. Not scheduled.
 No slice here has been designed against the code beyond the call sites named.
 Counts, dates, verdicts, reason codes and field names only -- no subject,
 person, place, URL or document text (INV-05).
@@ -12,7 +12,9 @@ from ~180 to ~830 people" and ended somewhere else. The deciding edge is a
 gen-3 ancestor parent-child link that the operator reviewed as **correct** on
 2026-12-05, and it has been flipping on and off across **nine** runs since
 2026-12-07 -- four flips among seven runs at identical parameters. Its presence
-is worth 267 blood relatives and ~655 closure individuals.
+is worth 267 blood relatives and ~655 closure individuals. At `main` a clean
+replay measures it present, and the flip's mechanism is pinned to one withhold;
+what makes that withhold fire in one run and not another is not.
 
 So the milestone is not "reduce the count". It is **"make the export
 reproducible, then size it"**. Three things must be true before any count is
@@ -23,14 +25,14 @@ trusted:
    ships (S02).
 3. The quality gate that is supposed to catch regressions is green (S03).
 
-Everything else in section 117 is downstream of those.
+Everything else in section 118 is downstream of those.
 
 ## Invariant posture
 
 - **INV-02**: no slice introduces edit distance, phonetic keys or similarity
   matching. S05 ranks *witnesses to a stated value*, never names.
 - **INV-03**: every refusal keeps both people, their facts and an explanatory
-  note. A fact that moves or is withheld leaves a note saying so -- 117.5's
+  note. A fact that moves or is withheld leaves a note saying so -- 118.5's
   migrated death left none, which is half of why it took a diff to find.
 - **INV-04** is untouched: no slice changes the soft budget.
 - **INV-05**: every new fixture is synthetic and of the same shape as the real
@@ -40,22 +42,25 @@ Everything else in section 117 is downstream of those.
 
 ## S01 -- Make the gen-3 edge deterministic (the load-bearing slice)
 
-**Problem.** A reviewed-correct ancestor edge is present in 4 of 9 runs and
-absent in 5, with no parameter difference across seven of them. Nothing in the
-run logs explains the difference: the same parent-pair routing messages appear
-in both shapes.
+**Problem.** A reviewed-correct ancestor edge was present in 4 of 9 runs and
+absent in 5. Two runs at one older commit, differing only in cache state (32
+live requests against 0), reproduce the flip: their logs diverge at line 67,
+where `_resolve_mother_cell` rule 2 withholds the mother cell as the father's
+own mother, which suppresses the parent-pair split, so the gen-3 couple never
+attaches (section 118.1). At `main` a clean replay measures the edge present.
 
-**T01 -- reproduce the flip at one commit.** This is the whole slice until it is
-done. Section 117.2 already shows HEAD is deterministic *under replay* (two
-replays agree exactly), so the flip lives in something the live run has and the
-replay does not. Candidates, in order of cheapness:
-  - the review-verdict sidecar's recall seeding (identified, 13 subjects);
-  - output-dir state other than the sidecar that the crawl reads;
+**T01 -- pin the trigger.** This is the whole slice until it is done. The
+mechanism is known; what is not is why `graph.parents_of(father_id)` already
+holds a person matching the mother cell in one run and not the other, when the
+first 66 log lines are identical. Candidates, in order of cheapness:
+  - log the state rule 2 reads (the father's recorded parents and the document
+    that recorded each) in two runs from two cache states, and diff it;
   - cache warmth at run time deciding which documents a bounded
     `--max-docs-per-person` reaches first, and therefore which parent cells are
-    seen before the identity is minted.
+    seen before the identity is minted;
+  - output-dir state other than the cache that the crawl reads.
 
-The third is the one to take seriously: if per-person document selection is
+The second is the one to take seriously: if per-person document selection is
 order-dependent and order depends on cache state, then **every** run's graph
 depends on its cache history, and the flip is a symptom of that, not a bug in
 one predicate.
@@ -76,15 +81,19 @@ variant. This is the regression guard that should have caught the flip.
 
 ## S02 -- Make the replay instrument measure the live graph
 
-**Problem.** `scripts/reexport_cache_only.py` into a fresh output dir reaches
-802 of the live run's 1035 documents and exports 189 individuals where the live
-run exports 831. With the sidecar copied in, it aborts on a cache miss. Section
-116's entire acceptance methodology is this instrument.
+**Problem.** The replay's reach depends on the cache. The zero-miss replay
+first recorded (802 documents, 189 closure individuals) no longer reproduces:
+the same invocation now aborts on 144 search-query misses, and after one round
+of `scripts/warm_cache_misses.py` it reaches 806 documents and exports 850
+(section 118.2). A richer cache can move or break a replay rather than
+stabilise it. Separately, a replay into a fresh dir reads no review-verdict
+sidecar and seeds no recall subjects; with the sidecar copied in it aborts on a
+cache miss. Section 116's entire acceptance methodology is this instrument.
 
 **T01 -- pin the inputs in the recipe.** The replay must take the review-verdict
 sidecar as an explicit input (a flag, not an accident of which directory it is
 pointed at), and the documented recipe must warm the cache for the seeded
-subjects before the measuring run. A replay that silently seeds nothing because
+subjects, repeating until a round heals nothing, before the measuring run. A replay that silently seeds nothing because
 a file is absent is the failure mode to remove.
 
 **T02 -- an equivalence assertion.** The replay report already records
@@ -111,7 +120,7 @@ parent-child edge (14 + 9 sibling, against the baseline's 13 + 9).
 **T01 -- attribute the +1.** Replay the 2026-12-17 pinning tree and diff its
 `incorrects` list against the current one by stable key. The gate already emits
 the name-free per-fact list for exactly this. Five of the current parent-child
-incorrects share one stable key that is also the name pair in 117.5, which is a
+incorrects share one stable key that is also the name pair in 118.5, which is a
 lead, **not** a conclusion.
 
 **T02 -- fix or re-pin, explicitly.** If the +1 is a real regression it is fixed
@@ -141,7 +150,7 @@ from M094/S01; this is a ranking question inside them, not a new channel.
 attributed away from the identity a prior export carried it on must leave a
 note on **both** identities. Add a default-on export-time assertion that no
 `DEAT`/`BIRT` moves between identities without a note, with a test that fails
-when one does. Section 117.5 took a two-export diff to find; the note is what
+when one does. Section 118.5 took a two-export diff to find; the note is what
 makes it reviewable.
 
 **Rollback.** `--no-death-attribution-rank` (default on) for T01. T02 is a
@@ -192,8 +201,10 @@ couple's other children are operator-marked `incorrect` with the comment "not
 part of the evidence text", while the parent-child edges from the same
 attachment are marked `correct`. The sibling is a derivation from two children
 sharing a parent pair, presented with the row evidence of a fact the row does
-not state. The sidecar is **not** internally consistent: the same pair also
-carries a later `correct` from the other anchor the same day.
+not state. The same pair also carries a later `correct` from the other anchor
+the same day. That reads as an inconsistent sidecar, or as two different edges
+sharing one verdict stable key (section 120.2); check the records behind the key
+before asking the operator.
 
 **T01 -- resolve the intent first, in conversation, not in code.** Decide
 whether derived siblings should be facts at all. This is an operator decision
@@ -216,11 +227,10 @@ is an **export filter**: it must not touch the crawl, the blood-eligibility
 gate, the kinship census or `_scope_summary.json`'s counts, and an excluded
 person keeps their node, facts and source note in the full export (INV-03).
 
-**Why last, and why possibly never.** Section 117.2 raises a real possibility
-that the ~180 the operator has been treating as the target is the
-*replay-shaped* export (the replay measures 189) rather than a reviewed
-preference. Sizing the deliverable before S01 and S02 settle would bake a
-measurement artefact into a flag.
+**Why last, and why possibly never.** The ~180 the operator has been treating
+as the target is close to the edge-absent export (176 on 2026-12-17, section
+118.1), so it may describe the flip rather than a reviewed preference. Sizing
+the deliverable before S01 and S02 settle would bake that into a flag.
 
 ## Suggested order
 
@@ -253,13 +263,15 @@ measurement artefact into a flag.
 ## Open questions for the operator
 
 1. **S06.** What should a derived sibling be? The sidecar carries both
-   `incorrect` ("not part of the evidence text") and `correct` for the same pair
-   on the same day, so the intent needs stating before anything is built.
+   `incorrect` ("not part of the evidence text") and `correct` for what looks
+   like the same pair on the same day. Once section 120.2's key check says
+   whether that is one edge or two, the intent needs stating before anything is
+   built.
 2. **S03/T02.** If the +1 turns out to be sidecar drift rather than a
    regression, is re-pinning 22 -> 23 acceptable on the same evidence standard
    the 21 -> 22 re-pin used?
-3. **S07.** Is ~180 an actual preference, or was it the replay-shaped export all
-   along (117.2)?
+3. **S07.** Is ~180 an actual preference, or the size of the edge-absent export
+   (section 118.1)?
 4. **S05/T02.** Is "primary register row outranks derived family-sheet cell" the
    right and only rank for a stated birth date, or do the other formats need
    placing too?

@@ -671,7 +671,7 @@ def write_gedcom(
         # A placeholder given name means "never named" (e.g. a stillbirth),
         # so render the surname-only form. Rendering only: ``display_name``
         # keeps the placeholder because the verdict stable key is built from
-        # it (docs/open_tasks.md section 120.3).
+        # it (docs/open_tasks.md section 120.2).
         g_esc = (
             "" if is_placeholder_name_cell(person.primary_given)
             else _escape(person.primary_given)

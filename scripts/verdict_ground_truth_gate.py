@@ -389,7 +389,7 @@ def census_stable_key_ambiguity(export: ReviewExport) -> tuple[dict, dict]:
     The map stays last-write-wins: refusing to resolve a colliding key would
     turn facts the gate finds into ``correct_lost`` and red the floor gate.
     The ambiguity is counted so an ``incorrect_reported`` movement can be
-    checked against it (docs/open_tasks.md section 120.3; section 118.3's
+    checked against it (docs/open_tasks.md section 120.2; section 118.3's
     "five facts share one stable key" is this shape).
 
     Returns ``(by_stable_key, census)`` where census is counts-only::

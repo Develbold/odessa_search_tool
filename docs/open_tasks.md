@@ -13564,7 +13564,7 @@ mypy's 488 in 7.9s over the same 65k lines, before the surface landed. mypy
 was chosen for diagnostics that are stable across releases, which a gate
 needs. Worth revisiting once the quarantine is short.
 
-## 118. Backlog (findings): a reviewed-correct gen-3 ancestor edge that flips on and off across runs, a red verdict gate, a migrated infant death, and a replay that under-reaches the live run (2026-12-20)
+## 118. Backlog (findings): a reviewed-correct gen-3 ancestor edge that flips on and off across runs, a red verdict gate, a migrated infant death, and a replay whose reach depends on the cache (2026-12-20, re-measured 2026-12-22)
 
 Findings from investigating why the pinned subject's
 `*_blood_spouse_parents_closure.ged` has been oscillating between ~180 and ~860
@@ -13575,11 +13575,7 @@ dates, xrefs, verdicts, reason codes and field names only -- no subject, person,
 place, URL or document text (INV-05). Every export and sidecar this reads is
 gitignored operator state.
 
-### 118.1 The whole count swing is one gen-3 ancestor couple, and the edge is reviewed-correct
-
-> **Superseded in part -- see 118.8 (2026-12-22):** the edge measures PRESENT in a
-> clean zero-miss replay at `main`, and the flip's mechanism is now pinned to two
-> code sites. The nine-run table below stands as recorded.
+### 118.1 The whole count swing is one gen-3 ancestor couple, the edge is reviewed-correct, and its flip is pinned to one withhold
 
 Nine canonical runs, each the operator's live crawl writing to the results dir.
 "gen-3 edge" is the parent-child edge from a gen-3 couple to the subject's
@@ -13597,6 +13593,8 @@ gen-2 ancestor:
 | 2026-12-17 | 1 | 5000 | no | 176 |
 | 2026-12-20 | 1 | 5000 | **yes** | 831 |
 
+The runs carry no commit each, and they span a range in which the identity and
+family fusion behaviour changed, so the table is not nine samples of one system.
 Restricting to the seven runs at identical parameters (depth 1, budget 5000,
 `--max-generations 5`, `--max-docs-per-person` default), the edge flips **four
 times**. The crawl is otherwise stable: the base graph stays ~4500 people
@@ -13624,10 +13622,50 @@ and **both** parent cells; a marriage row and the generation spacing (1809 ->
 1842 -> 1876 -> 1908 -> 1924 -> 1937, no telescoping) are consistent.
 
 So the open task is **not** "stop adding these people". It is: **a
-reviewed-correct ancestor edge is non-deterministically present, and its absence
-silently drops 267 blood relatives and ~655 closure individuals.** An export the
-operator cannot reproduce is not a deliverable. This is the highest-value item
-in this section.
+reviewed-correct ancestor edge depends on run state, and its absence silently
+drops 267 blood relatives and ~655 closure individuals.** An export the operator
+cannot reproduce is not a deliverable. This is the highest-value item in this
+section.
+
+**At `main` the edge measures present** in a clean zero-miss replay (118.2),
+including with the exact person content that produced the edge-absent shape at
+an older commit (same stable id, same 1864 death). That is one commit-pinned
+clean sample, not a re-run of the nine.
+
+**The flip's mechanism.** Two runs at one older commit (identical tool-sha,
+identical parameters, differing only in cache state: 32 live requests against 0)
+reproduce the flip. Their logs are byte-identical for 66 lines and diverge
+inside the fourth person's search, on the same six documents:
+
+1. `_resolve_mother_cell` rule 2 (`odessa_tool/crawl.py`) fires in the
+   edge-absent run: `graph.parents_of(father_id)` already holds a person whose
+   identity key matches the mother cell, so the cell is withheld as the father's
+   own mother (the child's grandmother).
+2. That sets `mother_withhold_reason`, which the guard in the parent-pair split
+   path (`odessa_tool/crawl.py`, the `primary_child_suffix is None and ...`
+   condition) uses to suppress the split -- by design: a withheld parent cell
+   must never drive a parent-conflict split. The same flag gates five linking
+   paths.
+3. No split, so no pair-specific identity, so the gen-3 couple never attaches:
+   6 ancestors instead of 8.
+
+Predicate counts across the three runs -- grandmother withholds 6 / 8 / 6 and
+parent-pair splits on the deciding register document 2 / 0 / 3 (older-commit
+edge-present, older-commit edge-absent, clean replay at `main`) -- track the
+edge state exactly.
+
+Ruled out for that pair, each measured: documents not fetched (all four evidence
+documents returned `ok`, including the register stating the attachment row with
+both parent cells); search order (identical for the first 170 of 227/232
+searches); the per-person document set (identical six); budget (0 live requests,
+budget never approached); and hash-order instability (`parents_of` is
+`sorted(set(...))`, the couple-partner helper uses insertion-ordered dicts).
+
+**Still open: the root trigger.** With 66 identical log lines, the input that
+makes rule 2 fire in one run and not the other is unlogged accumulated state,
+and it is not pinned. The differing stable ids and the 1864 death on the gen-3
+ancestor are *downstream* of the divergence (both appear only after log line
+2670; the divergence is at line 67), not its cause.
 
 Secondary, operator-facing: there is no bound on blood *degree* in the exports
 (`--max-generations` bounds only how far the crawl climbs, and its own help text
@@ -13635,52 +13673,51 @@ says an ancestor above the bound is still recorded when a searched relative's
 document names them), so one additional ancestor generation multiplies the
 closure by ~4.7x with no knob to size it.
 
-### 118.2 The cache-only replay harness under-reaches the live run at the same commit
+### 118.2 The cache-only replay's reach depends on the cache
 
-> **Does not reproduce -- see 118.8 (2026-12-22):** re-measured at the same commit,
-> the replay reaches 806 documents and exports 850 closure individuals, so the
-> "under-reaches" conclusion inverts. The methodological warning survives and
-> sharpens; the figures below do not reproduce.
+`scripts/reexport_cache_only.py` with `--max-tree-search-depth 1
+--max-generations 5 --max-requests 5000 --gedcom-export-all` into a fresh output
+dir. The zero-miss replay first recorded at `dc99a5f` no longer reproduces at
+`main`: the same invocation aborts on the first cache miss. The misses are all
+POST search queries -- 9 distinct search strings across 16 categories, 144
+entries, zero document fetches -- for collateral subjects no earlier live run
+ever searched. `scripts/warm_cache_misses.py` healed all 144 in one round
+(healed=144, http_error=0, network_failed=0), after which the replay completes
+clean:
 
-Measured at HEAD (`dc99a5f`), `scripts/reexport_cache_only.py` with
-`--max-tree-search-depth 1 --max-generations 5 --max-requests 5000
---gedcom-export-all --on-miss abort` into a fresh output dir, twice:
-
-| | replay A | replay B | the same-commit live run |
+| | first recorded (`dc99a5f`) | degraded (`--on-miss empty404`) | **clean (`--on-miss abort`)** |
 | --- | ---: | ---: | ---: |
-| cache hits / misses / live requests | 12323 / 0 / 0 | 12323 / 0 / 0 | 11233 / - / 144 |
-| review documents stored | 802 | 802 | 1035 |
-| base graph individuals | 4510 | 4510 | 4481 |
-| blood relatives | 83 | 83 | 362 |
-| closure `.ged` individuals | **189** | **189** | **831** |
-| gen-3 edge | absent | absent | present |
+| cache hits | 12,323 | 12,230 | **12,375** |
+| cache misses | 0 | 144 (synthetic 404s) | **0** |
+| live requests | 0 | 0 | 0 |
+| `degraded` | false | true | **false** |
+| review documents | 802 | 805 | **806** |
+| base graph individuals | 4,510 | 4,556 | **4,556** |
+| blood relatives | 83 | 356 | **356** |
+| closure `.ged` individuals | 189 | 850 | **850** |
+| ancestors | 6 | 8 | **8** |
+| gen-3 edge | absent | present | **present** |
 
-Two readings, both load-bearing:
+The warming was inert for the graph: clean against degraded shows zero
+stable-id difference in the closure (829 both ways), identical 4,556 individuals
+and 4,397 distinct stable ids, identical 241-person searched sets, and a
+three-line difference in `NOTE` count.
 
-1. **HEAD is deterministic under replay.** A and B agree exactly, so 118.1's
-   flip-flop is not run-to-run noise inside one commit.
-2. **The replay is not equivalent to the live run.** It reaches 802 of the live
-   run's 1035 documents and exports 189 where the live run exports 831. The
-   difference is not cache coverage -- the replay has *more* cache hits and zero
-   misses.
+So the replay's *reachable set* is itself cache-dependent: a richer cache can
+move or break a replay rather than stabilise it. The recipe that fixes it is
+iterative warming until a round heals nothing -- one round sufficed here.
 
-One identified contributor: **recall seeding reads the review-verdict sidecar
-out of the output dir.** The live run logs `15 live recall(s) -> 0 seeded (13
-not re-seeded: already present)`; a replay into a fresh dir has no sidecar and
-seeds nothing. Copying the sidecar into the replay dir changes the log to `15
-live recall(s) -> 13 seeded search subject(s)` and the replay then **aborts on a
-cache miss** -- the seeded subjects need documents the warm cache does not hold.
-So the replay is reachable in exactly two shapes, neither matching the live run:
-without the sidecar it under-reaches, with it the warm cache is insufficient.
+A second input differs between a replay and a live run: **recall seeding reads
+the review-verdict sidecar out of the output dir.** The live run logs `15 live
+recall(s) -> 0 seeded (13 not re-seeded: already present)`; a replay into a fresh
+dir has no sidecar and seeds nothing. Copying the sidecar in changes the log to
+`15 live recall(s) -> 13 seeded search subject(s)`, and the replay then aborts on
+a cache miss, because the seeded subjects need documents the warm cache does not
+hold.
 
 **Why this matters beyond this subject:** section 116's entire acceptance
-methodology is cache-only replay. If a replay in a fresh dir measures a
-materially smaller graph than the operator's export, then every acceptance
-census taken that way describes a different graph than the one that ships. The
-recipe needs to pin the sidecar (and the cache warmed for its seeds) or the
-measurements need re-reading. The 189 the replay produces is also suspiciously
-close to the ~180 the operator has been treating as the target, which is worth
-checking before anyone "fixes" the count.
+methodology is cache-only replay, and its acceptance census is still owed a
+re-read against a converged replay that pins the sidecar.
 
 ### 118.3 The verdict-ground-truth gate is RED on `main`
 
@@ -13815,108 +13852,21 @@ that the refusal is DEBUG-only while it changes a tie-break outcome.
 
 - **No commit is pinned for anything here.** No bisect was run. 118.1's edge
   predates the last two milestones by two weeks and flips repeatedly, so a
-  single-commit cause is unlikely for it.
+  single-commit cause is unlikely for it; its mechanism is pinned, its trigger
+  is not.
 - 118.1's correctness verdict rests on the operator's own 2026-12-05 `correct`
   verdicts plus a documentary reading of the stored sources. It is the best
   reading of this corpus, not proof.
-- 118.2 identifies recall seeding as *a* contributor to the replay/live gap,
-  not as the whole of it: seeding accounts for 13 search subjects, and the gap
-  is 233 documents.
+- 118.2's recall seeding is *a* way a replay differs from a live run, measured
+  only as far as the 13 subjects it seeds.
 - 118.3's +1 is measured but **not attributed**.
 - 118.5's family-fragmentation half is a judgement about export shape, not a
   demonstrated data error. The migrated death **is** a regression against a
   contract section 116 already records.
 
-### 118.8 Addendum (2026-12-22): the edge measures present on a clean cache, and the flip's mechanism is pinned
-
-Re-measurement of 118.1 and 118.2 at `main`. Counts, years, bound names, code
-sites and field names only; no subject, person, place, URL or document text
-(INV-05).
-
-**How the clean replay was obtained.** 118.2's zero-miss replay is no longer
-reachable: the same invocation now aborts on the first cache miss. The misses
-are all POST search queries -- 9 distinct search strings across 16 categories,
-144 entries, zero document fetches -- for collateral subjects no earlier live
-run ever searched, so no live run ever issued those queries and the cache has no
-answer. `scripts/warm_cache_misses.py` healed all 144 through the polite session
-in one round (healed=144, http_error=0, network_failed=0), after which the
-replay completes clean.
-
-| | 118.2 as recorded | degraded (`--on-miss empty404`) | **clean (`--on-miss abort`)** |
-| --- | ---: | ---: | ---: |
-| cache hits | 12,323 | 12,230 | **12,375** |
-| cache misses | 0 | 144 (synthetic 404s) | **0** |
-| live requests | 0 | 0 | 0 |
-| `degraded` | false | true | **false** |
-| review documents | 802 | 805 | **806** |
-| base graph individuals | 4,510 | 4,556 | **4,556** |
-| blood relatives | 83 | 356 | **356** |
-| closure `.ged` individuals | 189 | 850 | **850** |
-| ancestors | 6 | 8 | **8** |
-| gen-3 edge | absent | present | **present** |
-
-**The warming was inert.** Clean against degraded: zero stable-id difference in
-the closure (829 both ways), identical 4,556 individuals and 4,397 distinct
-stable ids, identical 241-person searched sets, and a three-line difference in
-`NOTE` count. For these 9 collateral subjects "no answer" and the real answer
-produce the same graph, so the degraded figures were already sound.
-
-**118.1 measures closed at this commit.** The edge is present in a clean
-zero-miss replay, including with the exact person content that produced the
-edge-absent shape at the older commit (same stable id, same 1864 death). One
-commit-pinned clean sample, not a re-run of the nine.
-
-**118.2's conclusion inverts.** The instrument reaches 806 of the live run's
-documents and exports 850 where 118.2 recorded 189. The methodological warning
-survives in sharper form: the replay's *reachable set* is itself cache-dependent,
-so a richer cache can move or break a replay rather than stabilise it. The
-recipe that fixes it is iterative warming to convergence -- one round sufficed
-here -- and section 116's acceptance census is still owed a re-read against a
-converged replay.
-
-**The flip's mechanism, pinned.** 118.1 records that "nothing in the run logs
-explains the difference". Two runs at one older commit (identical tool-sha,
-identical parameters, differing only in cache state: 32 live requests against 0)
-reproduce the flip and locate it. Their logs are byte-identical for 66 lines and
-diverge inside the fourth person's search, on the same six documents:
-
-1. `_resolve_mother_cell` rule 2 (`odessa_tool/crawl.py`) fires in the
-   edge-absent run: `graph.parents_of(father_id)` already holds a person whose
-   identity key matches the mother cell, so the cell is withheld as the father's
-   own mother (the child's grandmother).
-2. That sets `mother_withhold_reason`, which the guard in the parent-pair split
-   path (`odessa_tool/crawl.py`, the `primary_child_suffix is None and ...`
-   condition) uses to suppress the split -- by design: a withheld parent cell
-   must never drive a parent-conflict split. The same flag gates five linking
-   paths.
-3. No split, so no pair-specific identity, so the gen-3 couple never attaches:
-   6 ancestors instead of 8.
-
-Predicate counts across the three runs -- grandmother withholds 6 / 8 / 6 and
-parent-pair splits on the deciding register document 2 / 0 / 3 (older-commit
-edge-present, older-commit edge-absent, clean replay at `main`) -- track the
-edge state exactly.
-
-Ruled out for that pair, each measured: documents not fetched (all four evidence
-documents returned `ok`, including the register stating the attachment row with
-both parent cells); search order (identical for the first 170 of 227/232
-searches); the per-person document set (identical six); budget (0 live requests,
-budget never approached); and hash-order instability (`parents_of` is
-`sorted(set(...))`, the couple-partner helper uses insertion-ordered dicts).
-
-**What this addendum does not claim.** The root trigger for the older commit's
-divergence is still open: with 66 identical log lines the differing input is
-unlogged accumulated state, and it is not pinned. The differing stable ids and
-the 1864 death on the gen-3 ancestor are *downstream* of the divergence (both
-appear only after log line 2670, the divergence is at line 67), not its cause --
-a first reading had that backwards. 118.1's nine-run table still carries no
-commit per run, and the runs span a range in which the identity and family
-fusion behaviour changed, so it cannot be read as nine samples of one system.
-118.3 through 118.6 are untouched by this addendum.
-
 ## 119. Backlog (finding): one outlier sibling birth year withholds a correct parent-child edge -- `max(sibling_years)` is not outlier-robust (2026-12-22)
 
-`PersonGraph._child_predates_parent_family` (`odessa_tool/graph.py`) bounds a
+`PersonGraph._child_predates_parent_family` (`odessa_tool/graph_chronology.py`) bounds a
 parent's birth window from the birth years of that parent's *other* children,
 and reduces them with `latest_family = max(sibling_years)`. A single wrong
 sibling year -- a transcription typo in the corpus, parsed faithfully -- moves
@@ -14000,89 +13950,25 @@ Either way INV-03's posture is already correct and must stay: the withhold
 keeps both people and writes a note naming the bound it used, which is the only
 reason this was findable from an export.
 
-## 120. Placeholder parent cells, and two identity keys that are not keys (2026-12-22)
+## 120. Two identity keys that are not keys, and the placeholder refusal's rollback decision (2026-12-22)
 
-Three findings from chasing why one stable id carried fourteen exported
-records. One is fixed here; two are measured and reported rather than fixed,
-because their fixes are either harmful or a migration. Counts, years, code
-sites and field names only; no subject, person, place, URL or document text
-(INV-05).
+Found while chasing why one stable id carried fourteen exported records. The
+cause of that group, placeholder parent cells minting persons, is fixed: the
+register parser refuses a parent cell that is, or has as its given or surname
+part, a token of `normalization.is_placeholder_name_cell`, and an unnamed
+person exports as a surname-only GEDCOM `NAME` (commits 2d3ba6e, 372f16f and
+the PR #57 review fixes; the corpus prevalence and before/after measurements
+are in 539cc77). What stays open is below. Counts, years, code sites and field
+names only; no subject, person, place, URL or document text (INV-05).
 
-### 120.1 A placeholder parent cell was minting a person (FIXED)
+### 120.1 The placeholder refusal ships without a rollback flag (open decision)
 
-The corpus writes an unknown parent cell as a placeholder token. The
-family-sheet parser has refused these since the blanked-surname defect
-(section 86 item 2); the register parser's name-shape check
-(`registers._father_cell_is_name`) rejected only digit-bearing and dotted
-cells, so a placeholder was name-shaped and minted a person per occurrence:
-an unknown father column became an exported person whose given name is the
-placeholder, under the child's surname.
+Deliberately: the sibling non-name rules (digit, dotted abbreviation) ship
+without one, `register_candidates` takes no config, and a cell that states no
+name is not a policy choice. Flag this if the milestone posture of a default-on
+`--no-*` rollback should win instead.
 
-Each parser owned its own copy of the vocabulary, which is how they drifted.
-They import each other only at function scope, so the set and the predicate
-now live in `normalization` (`PLACEHOLDER_NAME_TOKENS`,
-`is_placeholder_name_cell`), which both import at module scope;
-`extraction._NOT_A_NAME` and `_is_placeholder` keep their names and delegate.
-
-Four register parent-cell paths are guarded: REG-FM father (the one that was
-minting) and mother, and **both sides of REG-P's single Parents cell, which
-had no name-shape check at all**. Same refusal class as the existing non-name
-father cells, refused the same way -- no fabricated parent, while the child's
-own fact is still emitted (INV-03).
-
-Corpus prevalence, over the 806 documents the pinned subject's run reads:
-
-| placeholder shape | documents | cells |
-| --- | ---: | ---: |
-| bare `?` | 128 | 5,483 |
-| bare "no entry" | 103 | 12,086 |
-| bare "unknown" | 33 | 501 |
-| bare "none" | 14 | 121 |
-| bare "n/a" | 1 | 2 |
-
-That count is a **ceiling, not a cost**: most documents carrying placeholders
-are in formats the register parser refuses wholesale, so their cells never
-became candidates. The shipped cost was 15 nodes, stable across three
-exports. Measured on a clean zero-miss replay before and after:
-
-| | before | after |
-| --- | ---: | ---: |
-| placeholder-named nodes | 15 | **1** |
-| exported individuals | 4,556 | 4,541 |
-| records sharing a stable id | 159 | **146** |
-| closure `.ged` individuals | 850 | 850 |
-
-**No rollback flag**, deliberately: the sibling non-name rules ship without
-one, `register_candidates` takes no config, and a cell that states no name is
-not a policy choice. Flag this if the milestone posture should win instead.
-
-### 120.2 The surviving placeholder node is a different case, and should stay (FIXED, presentation only)
-
-One placeholder-named node survives the fix and should. It comes from a death
-register row whose remarks record a stillbirth and a lifespan in hours, and
-the placeholder sits in the **child's own name column**, not a parent column.
-There it means "this child existed and was never named", not "I do not know
-who this was" -- the opposite of 120.1, where minting a person fabricates one
-from absent data. Blanket-guarding the subject column would delete a real
-infant (INV-03's whole posture).
-
-What was wrong is only the **display name**: the export wrote the placeholder
-as a given name. GEDCOM's form for an unnamed person is the surname alone,
-which `write_gedcom` already emitted when the given part was absent -- a
-placeholder was merely truthy. The given part is now treated as absent when
-it is one, so that existing branch handles it.
-
-Two surfaces are deliberately **not** changed, and must stay that way:
-
-- `Person.display_name` -- the verdict stable key is built from it (120.3),
-  so changing it would silently invalidate every stored verdict.
-- the CSV `given_name` column -- it reports what the row states, and the
-  placeholder is what the row states.
-
-The minting rule for the subject column is untouched: this is a rendering
-change, and an unnamed person keeps their node and every fact (INV-03).
-
-### 120.3 The verdict stable key names more than one fact (CENSUSED, not fixed)
+### 120.2 The verdict stable key names more than one fact (CENSUSED, not fixed)
 
 `review_verdicts.stable_key_for_fact` keys a fact on its owner's **display
 name** -- for a relationship, the sorted name pair -- plus the field and
@@ -14116,11 +14002,12 @@ key and check whether they name different person ids or different source
 documents. If they do, 118.4's framing needs rewriting before any work on
 derived siblings.
 
-### 120.4 The export's `stable_id` column is not a key (CENSUSED, not fixed)
+### 120.3 The export's `stable_id` column is not a key (CENSUSED, not fixed)
 
 `person_stable_id` hashes the name key plus birth year/place and death
-year/place, and nothing else. Measured on the pinned subject: **138 ids shared
-by 297 of 4,556 exported people** (3.1%), multiplicity 129 pairs, seven
+year/place, and nothing else. Measured on the pinned subject before the
+placeholder fix: **138 ids shared by 297 of 4,556 exported people** (6.5% of
+people; 3.0% of ids), multiplicity 129 pairs, seven
 triples, one group of four and one of fourteen. **Every colliding record is a
 distinct graph person** -- zero groups share a `P<n>` handle -- so this is not
 an export duplication bug but a genuine key collision between people the graph
@@ -14129,8 +14016,8 @@ deliberately keeps apart.
 Two populations, with different causes:
 
 - **15 groups carry neither a birth nor a death date**, so the id reduces to
-  the name key alone. The group of fourteen was this, and 120.1's fix removed
-  it: these were placeholder nodes, not people.
+  the name key alone. The group of fourteen was this, and the placeholder fix
+  removed it: these were placeholder nodes, not people.
 - **123 groups carry a birth date and share it**, differing only in recorded
   parentage; 121 of 138 groups carry a recorded parentage. These are the
   identities the **pair-aware parent-conflict split** mints, and they are
@@ -14146,8 +14033,8 @@ these may really be different people). Adding parentage to the payload would
 both shift the id when parentage is later discovered -- destroying the
 cross-run stability it exists to provide -- and invalidate every binding
 already minted against the current `_IDENTITY_PAYLOAD_VERSION`: a migration,
-not a slice. An arrival-ordered disambiguator is worse, because section 118.8
-shows arrival order is itself not stable.
+not a slice. An arrival-ordered disambiguator is worse, because section 118.1
+shows one commit building different graphs from different cache states.
 
 What ships instead is `PersonGraph.stable_id_collision_counts` and a third
 counts-only artefact, `_identity_summary.json`, beside the scope summary --
@@ -14156,32 +14043,35 @@ not grow. A run whose ids collide also logs one WARNING naming the counts and
 pointing a cross-run consumer at the per-run `P<n>` handle. The artefact is
 non-fatal: a failure to write it warns and continues.
 
-Trend across four exports of the same subject, newest last: 178, 175, 159,
-**146** colliding records. Improving, and 120.1 accounts for the last step.
+Trend across four exports of the same subject, newest last, in surplus records
+(`colliding_people` minus `colliding_stable_ids`: the records beyond one per
+shared id): 178, 175, 159, **146**. Improving, and the placeholder fix accounts
+for the last step. That step removed 15 exported individuals but only 14
+placeholder nodes (15 -> 1); the fifteenth individual is not yet accounted for.
 
-### 120.5 Priority, and what this record does not claim
+### 120.4 Priority, and what this record does not claim
 
 Ordering, after measurement revised it twice:
 
-1. **120.3** -- a verdict silently binding to the wrong edge is a correctness
+1. **120.2** -- a verdict silently binding to the wrong edge is a correctness
    problem in the instrument used to judge correctness, and it sits under two
    open findings.
-2. **120.1 and 120.2** -- done. Small and local; 120.1's real harm was the
-   two placeholder nodes that had been linked into families as spouses.
-3. **120.4** -- the genuine design tension, biggest change, least urgent now
+2. **120.3** -- the genuine design tension, biggest change, least urgent now
    that the fourteen-record group is gone.
 
 Not claimed:
 
-- 120.3's connection to 118.3 and 118.4 is **a lead**. No sidecar record has
+- 120.2's connection to 118.3 and 118.4 is **a lead**. No sidecar record has
   been examined.
-- 120.4 is a statement about the *export column*, not about the graph: within
+- 120.3 is a statement about the *export column*, not about the graph: within
   one run `P<n>` names a person exactly, and the graph is right to keep these
   identities apart.
-- 120.1's corpus table counts placeholder *cells*, not nodes they would mint.
-  The parsed-format subset was not isolated, so the real exposure is somewhere
-  between 1 and 5,483 and nearer the former.
-- Separately noted while reading the code: `AGENTS.md` still says REG-P is
-  unparsed, but `_parse_reg_p_rows` is wired into `register_candidates`. The
-  statement is stale; the architecture note needs correcting independently of
-  this section.
+
+## 121. Backlog (docs): `AGENTS.md` and section 1 say only REG-FM is parsed, but REG-P is too (2026-12-22)
+
+`AGENTS.md` describes `docs/vital_record_formats.md` as a survey of register
+formats "only one of which (REG-FM, `registers.py`) is parsed", and section 1's
+heading says the same. `registers.register_candidates` also calls
+`_parse_reg_p_rows`, so REG-P (the single Parents-column layout) is parsed too.
+Both statements need correcting; check `docs/vital_record_formats.md` for the
+same claim at the same time.

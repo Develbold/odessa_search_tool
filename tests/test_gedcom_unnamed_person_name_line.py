@@ -13,7 +13,7 @@ GEDCOM's own form for an unnamed person is the surname alone, which
 
 - ``Person.display_name`` is deliberately NOT changed. The verdict stable
   key is built from display names, so changing it would silently invalidate
-  every stored verdict (section 120.3).
+  every stored verdict (section 120.2).
 - The CSV ``given_name`` column is deliberately NOT changed: it reports what
   the row states, and the placeholder is what the row states.
 
@@ -90,7 +90,7 @@ class TestUnnamedPerson:
         assert text.count("0 @I1@ INDI") == 1
 
     def test_display_name_is_deliberately_unchanged(self):
-        """Changing it would invalidate every stored verdict (120.3)."""
+        """Changing it would invalidate every stored verdict (120.2)."""
         g = PersonGraph()
         person = g.get_or_create_person("?", "Ahornbeck", VARIANTS, 0)
         assert person.display_name() == "? Ahornbeck"
