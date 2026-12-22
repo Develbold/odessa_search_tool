@@ -13501,3 +13501,65 @@ was the false positive. `--audit` is pool-clean again (0 findings).
 (the verdict gate runs green inside the suite, no excluded file). Both INV-05
 gates clean over the tree: watchlist scan 0 hits, exact full-names gate 0 hits
 across 3552 names in 1 surface.
+
+## 117. mypy gates CI, but 31 modules -- six of the eight graph mixins among them -- are not checked at all (2026-12-22)
+
+**State.** A required `types` CI job runs `python3 -m mypy` over
+`odessa_tool` (63 modules). 32 modules are checked strictly; the other 31 are
+listed under `ignore_errors` in `[tool.mypy]` and carry the 291 errors mypy
+found at adoption. The surface the eight `PersonGraph` mixins share is
+declared once in `odessa_tool/graph_surface.py` (see its docstring for the
+mechanism) and pinned to the live class by `tests/test_graph_surface.py`.
+
+**What the quarantine costs.** `ignore_errors` switches off every error code
+for a listed module, so a NEW error in one of them passes CI -- not only the
+pre-existing ones. That includes six of the eight mixins
+(`graph_chronology`, `graph_identity`, `graph_identity_merge`,
+`graph_integrity`, `graph_reconciliation`, `graph_spouse_clusters`) and
+`graph.py` itself: a `self.nope_typo()` planted in `graph_chronology` or
+`graph_integrity` passes mypy, while the same typo in `graph_families` fails
+it. Until a mixin leaves the list, the surface buys it nothing in CI.
+
+Two ways to narrow that, not yet done:
+
+1. Replace each module's `ignore_errors` with a `disable_error_code` list
+   limited to the codes it carries today. None of the 291 is `attr-defined`
+   in a graph mixin, so `attr-defined` could stay on for all eight at once.
+2. Enforce "remove a module once it is clean": nothing does today, and mypy
+   does not warn about an override that suppresses nothing. A CI step that
+   runs mypy with the overrides off and fails when a listed module reports
+   zero errors would make the list shrink-only.
+
+**The 291, by category:**
+
+    arg-type 95 | attr-defined 59 | assignment 46 | union-attr 35
+    call-overload 15 | return-value 11 | operator 11 | no-redef 7
+
+**Biggest clusters, each a systematic cause rather than N judgements.**
+`registers.py` holds 81: 42 are attribute reads `_MarriageRow` does not
+declare (`given`, `surname`, ...), 12 are `int()` over an `object`-typed value
+(from line 958) and 3 iterate that same `object` (lines 963, 1415, 1681).
+Then `extraction.py` 35, `review_harness.py` 32, `review_explorer.py` 31,
+`crawl.py` 22. Clearing these changes what the code does with those values,
+not just their annotations, so each belongs in a pass verified against
+behaviour. Reproduce the counts with the overrides switched off:
+`sed 's/^ignore_errors = true$/ignore_errors = false/' pyproject.toml >
+/tmp/m.toml && mypy --config-file /tmp/m.toml`.
+
+**One real defect found.** `odessa_tool/cli.py:977` passes `frozenset[str]` to
+`write_gedcom`'s `only_person_ids`, typed `set[str] | None` (`arg-type`).
+Harmless at runtime -- the callee only tests membership -- but a genuine
+signature mismatch. `arg-type` is where further real defects are most likely.
+
+**`python_version = "3.14"` disagrees with the support floor.**
+`requires-python = ">=3.10"`, ruff's `target-version = "py310"` and the CI
+test matrix (3.10, 3.12) all say 3.10. With 3.14 pinned, a 3.11+-only name
+passes the gate: `from datetime import UTC` in a checked module passes mypy at
+3.14 and fails it at `--python-version 3.10`. Moving the pin costs nothing --
+the count is 291 at both -- and would make mypy check the floor; the `types`
+job's `python-version` would move with it. Open decision.
+
+**Alternative measured.** `ty` 1.5.0 reported 396 diagnostics in 0.4s against
+mypy's 488 in 7.9s over the same 65k lines, before the surface landed. mypy
+was chosen for diagnostics that are stable across releases, which a gate
+needs. Worth revisiting once the quarantine is short.

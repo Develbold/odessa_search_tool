@@ -210,16 +210,16 @@ class PersonGraph(
         decision defers when the birth is the side the children prove
         false. With it False the pre-M097 behaviour is restored exactly.
         """
-        self.exact_suffix_identity_route = exact_suffix_identity_route
-        self.source_less_mint_guard = source_less_mint_guard
-        self.parent_statement_identity_guard = parent_statement_identity_guard
-        self.agreeing_suffix_rejoin = agreeing_suffix_rejoin
-        self.spouse_generation_conflict_guard = spouse_generation_conflict_guard
-        self.ambiguous_parent_spouse_guard = ambiguous_parent_spouse_guard
-        self.cross_row_family_guard = cross_row_family_guard
-        self.atomic_row_attribution = atomic_row_attribution
-        self.register_variant_dedup = register_variant_dedup
-        self.impossible_fact_withholding = impossible_fact_withholding
+        self.exact_suffix_identity_route: bool = exact_suffix_identity_route
+        self.source_less_mint_guard: bool = source_less_mint_guard
+        self.parent_statement_identity_guard: bool = parent_statement_identity_guard
+        self.agreeing_suffix_rejoin: bool = agreeing_suffix_rejoin
+        self.spouse_generation_conflict_guard: bool = spouse_generation_conflict_guard
+        self.ambiguous_parent_spouse_guard: bool = ambiguous_parent_spouse_guard
+        self.cross_row_family_guard: bool = cross_row_family_guard
+        self.atomic_row_attribution: bool = atomic_row_attribution
+        self.register_variant_dedup: bool = register_variant_dedup
+        self.impossible_fact_withholding: bool = impossible_fact_withholding
         # Parent-child edges a pass has WITHHELD (parent_id, child_id). A
         # withheld edge is not evidence the relationship is true, but its
         # disappearance must not be read as "this family is complete and all
@@ -228,7 +228,7 @@ class PersonGraph(
         # record so a withheld edge cannot suppress an otherwise-supported
         # death fact (M097/S05/R192). Re-adding the edge removes the record.
         self._withheld_parent_child_pairs: set[tuple[str, str]] = set()
-        self.g = nx.MultiDiGraph()
+        self.g: nx.MultiDiGraph = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
         # Composite split suffixes currently registered in ``_identity_index``,
@@ -265,7 +265,7 @@ class PersonGraph(
         # A parent-child-only view, kept separate from self.g (which also
         # holds spouse/sibling edges that don't imply ancestry), so cycle
         # detection can run a plain reachability check on just descent.
-        self._parent_child_graph = nx.DiGraph()
+        self._parent_child_graph: nx.DiGraph = nx.DiGraph()
         # Signed generation offset from the crawl subject, for everyone
         # reachable from them: +1 per step towards a parent, -1 towards a
         # child, unchanged across a spouse/sibling edge. Absent means
@@ -273,7 +273,7 @@ class PersonGraph(
         # same-named person, not generation 0.
         self._generation: dict[str, int] = {}
         self._generation_root: str | None = None
-        self._next_id = 1
+        self._next_id: int = 1
         # Per-person, per-field citation tallies for the plurality policy
         # (T04): person_id -> field_name -> value_string -> set of document_urls
         # that cited that value. Populated only for _DATE_FIELDS via

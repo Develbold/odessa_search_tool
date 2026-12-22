@@ -20,7 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 dot = ["pydot>=2.0"]
 tui = ["rich>=13"]
-dev = ["pytest>=8.0", "python-gedcom>=1.0.0", "rich>=13", "ruff>=0.5"]
+dev = ["pytest>=8.0", "python-gedcom>=1.0.0", "rich>=13", "ruff>=0.5", "mypy>=2.5"]
 
 [project.scripts]
 odessa-tool = "odessa_tool.cli:main"
@@ -60,3 +60,71 @@ indent-style = "space"
 # separate `from . import X` lines; isort wants to merge them onto one line,
 # so pin the layout here instead of fighting it.
 "odessa_tool/review_harness.py" = ["I001"]
+
+# ── mypy (static types) ─────────────────────────────────────────────────────
+# `tests/` is deliberately out of scope: its helpers omit annotations by
+# convention (`def _person(graph, given, surname):`), so including the 171k
+# lines there would bury the package's own findings.
+[tool.mypy]
+files = ["odessa_tool"]
+python_version = "3.14"
+
+# networkx is the only dependency carrying no type information; requests,
+# beautifulsoup4, matplotlib, pydot and rich all ship `py.typed`. Scoping the
+# ignore to it keeps a genuinely missing import elsewhere an error instead of
+# silently passing.
+[[tool.mypy.overrides]]
+module = ["networkx", "networkx.*"]
+ignore_missing_imports = true
+
+# ── The ratchet ─────────────────────────────────────────────────
+# Modules whose errors predate mypy's adoption (291 in 31 modules). The other
+# 32 are checked strictly, so a new error there fails CI; a listed module is
+# not checked AT ALL, so a new error in it passes. Remove a module once it is
+# clean and never add one -- nothing enforces that, so it is on the reviewer.
+# Counts at adoption; see docs/open_tasks.md section 117.
+#
+#   registers 81 | extraction 35 | review_harness 32 | review_explorer 31
+#   crawl 22 | site 11 | graph 9 | graph_identity_merge 9
+#   non_bessarabian 8 | parsers_prose_spouse_land 8 | graph_export 4
+#   kinship 4 | parsers_chronicle 4 | parsers_war 4 | graph_chronology 3
+#   parsers_gedlist_ship 3 | presence 3 | gedcom_diff 2
+#   graph_identity 2 | graph_integrity 2 | http_client 2 | parsing 2
+#   review_export 2 | cli 1 | gedcom_export 1 | graph_reconciliation 1
+#   graph_spouse_clusters 1 | normalization 1 | parsers_otherh 1
+#   sanity 1 | search_order 1
+[[tool.mypy.overrides]]
+module = [
+    "odessa_tool.cli",
+    "odessa_tool.crawl",
+    "odessa_tool.extraction",
+    "odessa_tool.gedcom_diff",
+    "odessa_tool.gedcom_export",
+    "odessa_tool.graph",
+    "odessa_tool.graph_chronology",
+    "odessa_tool.graph_export",
+    "odessa_tool.graph_identity",
+    "odessa_tool.graph_identity_merge",
+    "odessa_tool.graph_integrity",
+    "odessa_tool.graph_reconciliation",
+    "odessa_tool.graph_spouse_clusters",
+    "odessa_tool.http_client",
+    "odessa_tool.kinship",
+    "odessa_tool.non_bessarabian",
+    "odessa_tool.normalization",
+    "odessa_tool.parsers_chronicle",
+    "odessa_tool.parsers_gedlist_ship",
+    "odessa_tool.parsers_otherh",
+    "odessa_tool.parsers_prose_spouse_land",
+    "odessa_tool.parsers_war",
+    "odessa_tool.parsing",
+    "odessa_tool.presence",
+    "odessa_tool.registers",
+    "odessa_tool.review_explorer",
+    "odessa_tool.review_export",
+    "odessa_tool.review_harness",
+    "odessa_tool.sanity",
+    "odessa_tool.search_order",
+    "odessa_tool.site",
+]
+ignore_errors = true

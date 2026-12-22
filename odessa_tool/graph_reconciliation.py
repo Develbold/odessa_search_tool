@@ -29,26 +29,13 @@ from .sanity import (
 )
 
 if TYPE_CHECKING:
-    import networkx as nx
+    # See graph_surface.py.
+    from .graph_surface import PersonGraphSurface as _Surface
+else:
+    _Surface = object
 
 
-class FamilyReconciliationMixin:
-    # Annotation-only declarations of the state ``PersonGraph.__init__``
-    # creates: this mixin reads them off ``self``, and nothing here binds a
-    # value (no runtime effect). Keep the types in step with ``graph.py``.
-    _date_tallies: dict[str, dict[str, dict[str, set[str]]]]
-    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
-    _parent_child_graph: nx.DiGraph
-    _people: dict[str, Person]
-    _topology_version: int
-    _withheld_parent_child_pairs: set[tuple[str, str]]
-    g: nx.MultiDiGraph
-    impossible_fact_withholding: bool
-
-    # ------------------------------------------------------------------
-    # Post-crawl family consistency and event linking (M050/S05 T03)
-    # ------------------------------------------------------------------
-
+class FamilyReconciliationMixin(_Surface):
     def reconcile_family_consistency(
         self, variant_table: VariantTable, logger: logging.Logger | None = None,
         *, reattach_death_before_family: bool = True,

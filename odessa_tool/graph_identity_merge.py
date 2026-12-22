@@ -38,39 +38,23 @@ from .normalization import (
 from .sanity import MIN_MARRIAGE_AGE_YEARS, MIN_PARENT_CHILD_GAP_YEARS, parse_date
 
 if TYPE_CHECKING:
-    import networkx as nx
-
+    # See graph_surface.py.
     from .graph_records import DeferredParentChildClaim
-    from .models import FactSource
+    from .graph_surface import PersonGraphSurface as _Surface
+else:
+    _Surface = object
 
 
-class IdentityMergeMixin:
-    # Annotation-only declarations of the state ``PersonGraph.__init__``
-    # creates: this mixin reads them off ``self``, and nothing here binds a
-    # value (no runtime effect). Keep the types in step with ``graph.py``.
-    _date_tallies: dict[str, dict[str, dict[str, set[str]]]]
+class IdentityMergeMixin(_Surface):
+    # Assigned in this mixin; see graph_surface.py.
     _deferred_parent_child_claims: list[DeferredParentChildClaim]
     _family_children: dict[str, list[str]]
-    _family_edge_counts: dict[str, int]
     _family_index_version: int | None
     _family_parents: dict[str, list[str]]
     _family_spouses: dict[str, list[str]]
-    _generation: dict[str, int]
-    _identity_anchor_index: dict[str, str]
-    _identity_index: dict[tuple[str, str, str | None], str]
-    _identity_version: int
-    _marriage_provenance: dict[frozenset[str], dict[str, FactSource]]
-    _marriage_version: int
     _marriage_years_by_person: dict[str, list[int | None]]
     _marriage_years_version: int | None
-    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
-    _parent_child_graph: nx.DiGraph
-    _people: dict[str, Person]
-    _phase2_descendants: set[str]
-    _topology_version: int
     _withheld_parent_child_pairs: set[tuple[str, str]]
-    direct_ancestors: set[str]
-    g: nx.MultiDiGraph
 
     def _identity_key_groups(
         self, variant_table: VariantTable,

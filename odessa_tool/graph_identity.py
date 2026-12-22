@@ -35,22 +35,13 @@ from .normalization import (
 )
 
 if TYPE_CHECKING:
-    import networkx as nx
+    # See graph_surface.py.
+    from .graph_surface import PersonGraphSurface as _Surface
+else:
+    _Surface = object
 
 
-class IdentityResolutionMixin:
-    # Annotation-only declarations of the state ``PersonGraph.__init__``
-    # creates: this mixin reads them off ``self``, and nothing here binds a
-    # value (no runtime effect). Keep the types in step with ``graph.py``.
-    _composite_suffixes: dict[tuple[str, str], list[str]]
-    _identity_index: dict[tuple[str, str, str | None], str]
-    _parent_child_graph: nx.DiGraph
-    _people: dict[str, Person]
-    agreeing_suffix_rejoin: bool
-    exact_suffix_identity_route: bool
-    parent_statement_identity_guard: bool
-    source_less_mint_guard: bool
-
+class IdentityResolutionMixin(_Surface):
     def identity_index_snapshot(
         self,
     ) -> dict[tuple[str, str, str | None], str]:

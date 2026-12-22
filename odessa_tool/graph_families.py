@@ -8,18 +8,13 @@ from .graph_identity_keys import _same_identity_name, _shipped_variant_table
 from .models import FamilyGroup
 
 if TYPE_CHECKING:
-    from .models import FactSource, Person
+    # See graph_surface.py.
+    from .graph_surface import PersonGraphSurface as _Surface
+else:
+    _Surface = object
 
 
-class FamilyViewMixin:
-    # Annotation-only declarations of the state ``PersonGraph.__init__``
-    # creates: this mixin reads them off ``self``, and nothing here binds a
-    # value (no runtime effect). Keep the types in step with ``graph.py``.
-    _marriage_provenance: dict[frozenset[str], dict[str, FactSource]]
-    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
-    _people: dict[str, Person]
-    cross_row_family_guard: bool
-
+class FamilyViewMixin(_Surface):
     def _family_parent_groups(
         self,
         parent_edges: list[tuple[str, str | None]],

@@ -22,20 +22,15 @@ from .normalization import (
 from .sanity import parse_date
 
 if TYPE_CHECKING:
-    import networkx as nx
+    # See graph_surface.py.
+    from .graph_surface import PersonGraphSurface as _Surface
+else:
+    _Surface = object
 
-    from .models import Person
 
-
-class RegisterCellMixin:
-    # Annotation-only declarations of the state ``PersonGraph.__init__``
-    # creates: this mixin reads them off ``self``, and nothing here binds a
-    # value (no runtime effect). Keep the types in step with ``graph.py``.
+class RegisterCellMixin(_Surface):
+    # Assigned in this mixin; see graph_surface.py.
     _parent_cell_sex_claims: list[tuple[str, str, FactSource]]
-    _parent_child_graph: nx.DiGraph
-    _people: dict[str, Person]
-    _topology_version: int
-    g: nx.MultiDiGraph
 
     def record_parent_cell_sex(
         self, parent_id: str, sex: str, fact_source: FactSource,
