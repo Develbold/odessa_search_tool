@@ -21,26 +21,23 @@ from .sanity import (
 )
 
 if TYPE_CHECKING:
-    import networkx as nx
+    # Only the checker sees this base; at runtime it stays ``object``, so the
+    # MRO and ``person_graph_source()`` are unchanged. See graph_surface.py.
+    from .graph_surface import PersonGraphSurface as _Surface
+else:
+    _Surface = object
+
+if TYPE_CHECKING:
 
     from .graph_records import DeferredParentChildClaim
-    from .models import FactSource
 
 
-class ChronologyMixin:
-    # Annotation-only declarations of the state ``PersonGraph.__init__``
-    # creates: this mixin reads them off ``self``, and nothing here binds a
-    # value (no runtime effect). Keep the types in step with ``graph.py``.
+class ChronologyMixin(_Surface):
+    # Re-declared here, although ``PersonGraphSurface`` already has them: mypy
+    # cannot resolve an inherited attribute's type at an ASSIGNMENT site in
+    # this module (the graph_vital_agreement -> graph import cycle defers it),
+    # and these are the attributes this mixin writes rather than only reads.
     _deferred_parent_child_claims: list[DeferredParentChildClaim]
-    _generation: dict[str, int]
-    _identity_version: int
-    _marriage_provenance: dict[frozenset[str], dict[str, FactSource]]
-    _marriage_version: int
-    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
-    _people: dict[str, Person]
-    _topology_version: int
-    g: nx.MultiDiGraph
-    impossible_fact_withholding: bool
 
     def _move_stranded_marriage(
         self, old_id: str, partner_id: str, new_id: str,

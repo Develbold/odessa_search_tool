@@ -38,15 +38,41 @@ jobs:
       - name: pytest
         run: python3 -m pytest
 
+  types:
+    name: types
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          # Matches `python_version` in [tool.mypy]; see docs/open_tasks.md 117.
+          python-version: "3.14"
+
+      - name: Install
+        run: python3 -m pip install -e ".[dev,dot]"
+
+      # Gate, not a report: `[tool.mypy]` lists the modules still carrying
+      # pre-existing errors under `ignore_errors`, so this is green today and
+      # fails on a NEW error in any module that is already clean. The list only
+      # ever shrinks -- see docs/open_tasks.md section 117.
+      - name: mypy
+        run: python3 -m mypy
+
   ci:
     name: ci
     if: always()
-    needs: [test]
+    needs: [test, types]
     runs-on: ubuntu-latest
     steps:
       - name: Require every matrix job to pass
         run: |
           if [ "${{ needs.test.result }}" != "success" ]; then
             echo "test matrix result: ${{ needs.test.result }}"
+            exit 1
+          fi
+          if [ "${{ needs.types.result }}" != "success" ]; then
+            echo "types result: ${{ needs.types.result }}"
             exit 1
           fi

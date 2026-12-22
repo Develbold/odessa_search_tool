@@ -22,25 +22,18 @@ from .normalization import PersonKey, VariantTable, normalize_name, person_ident
 from .sanity import MIN_MARRIAGE_AGE_YEARS, check_parent_child
 
 if TYPE_CHECKING:
-    import networkx as nx
+    # Only the checker sees this base; at runtime it stays ``object``, so the
+    # MRO and ``person_graph_source()`` are unchanged. See graph_surface.py.
+    from .graph_surface import PersonGraphSurface as _Surface
+else:
+    _Surface = object
 
-    from .models import FactSource, Person
+if TYPE_CHECKING:
+
+    pass
 
 
-class StructuralIntegrityMixin:
-    # Annotation-only declarations of the state ``PersonGraph.__init__``
-    # creates: this mixin reads them off ``self``, and nothing here binds a
-    # value (no runtime effect). Keep the types in step with ``graph.py``.
-    _marriage_provenance: dict[frozenset[str], dict[str, FactSource]]
-    _marriage_version: int
-    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
-    _parent_child_graph: nx.DiGraph
-    _people: dict[str, Person]
-    _topology_version: int
-    _withheld_parent_child_pairs: set[tuple[str, str]]
-    g: nx.MultiDiGraph
-    spouse_generation_conflict_guard: bool
-
+class StructuralIntegrityMixin(_Surface):
     def withhold_relationship(
         self, person_a_id: str, person_b_id: str, rel_type: str, note: str,
     ) -> int:

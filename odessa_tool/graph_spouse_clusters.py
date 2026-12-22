@@ -25,23 +25,17 @@ from .models import ParentStatement, Person, Relationship
 from .normalization import VariantTable, person_identity_key
 
 if TYPE_CHECKING:
-    from .models import FactSource
+    # Only the checker sees this base; at runtime it stays ``object``, so the
+    # MRO and ``person_graph_source()`` are unchanged. See graph_surface.py.
+    from .graph_surface import PersonGraphSurface as _Surface
+else:
+    _Surface = object
+
+if TYPE_CHECKING:
+    pass
 
 
-class SpouseClusterMixin:
-    # Annotation-only declarations of the state ``PersonGraph.__init__``
-    # creates: this mixin reads them off ``self``, and nothing here binds a
-    # value (no runtime effect). Keep the types in step with ``graph.py``.
-    _generation: dict[str, int]
-    _identity_version: int
-    _marriage_provenance: dict[frozenset[str], dict[str, FactSource]]
-    _marriage_version: int
-    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
-    _parent_child_graph: nx.DiGraph
-    _people: dict[str, Person]
-    _topology_version: int
-    g: nx.MultiDiGraph
-
+class SpouseClusterMixin(_Surface):
     def split_concurrent_spouse_cluster(
         self, person_id: str, spouse_id: str,
     ) -> str:

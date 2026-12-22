@@ -22,20 +22,23 @@ from .normalization import (
 from .sanity import parse_date
 
 if TYPE_CHECKING:
-    import networkx as nx
+    # Only the checker sees this base; at runtime it stays ``object``, so the
+    # MRO and ``person_graph_source()`` are unchanged. See graph_surface.py.
+    from .graph_surface import PersonGraphSurface as _Surface
+else:
+    _Surface = object
 
-    from .models import Person
+if TYPE_CHECKING:
+
+    pass
 
 
-class RegisterCellMixin:
-    # Annotation-only declarations of the state ``PersonGraph.__init__``
-    # creates: this mixin reads them off ``self``, and nothing here binds a
-    # value (no runtime effect). Keep the types in step with ``graph.py``.
+class RegisterCellMixin(_Surface):
+    # Re-declared here, although ``PersonGraphSurface`` already has them: mypy
+    # cannot resolve an inherited attribute's type at an ASSIGNMENT site in
+    # this module (the graph_vital_agreement -> graph import cycle defers it),
+    # and these are the attributes this mixin writes rather than only reads.
     _parent_cell_sex_claims: list[tuple[str, str, FactSource]]
-    _parent_child_graph: nx.DiGraph
-    _people: dict[str, Person]
-    _topology_version: int
-    g: nx.MultiDiGraph
 
     def record_parent_cell_sex(
         self, parent_id: str, sex: str, fact_source: FactSource,
