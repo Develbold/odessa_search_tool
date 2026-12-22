@@ -4555,6 +4555,11 @@ RUN_SUMMARY_SUFFIX = "_run_summary.json"
 # terminal artefacts (gated and ungated).  Nine fixed-order keys, one enum and
 # integers only -- never a person, URL or document text (INV-05).
 SCOPE_SUMMARY_SUFFIX = "_scope_summary.json"
+
+#: The identity artefact: how far the export's ``stable_id`` column is from
+#: being unique (section 119). A third counts-only document rather than new
+#: keys on the run summary, whose payload is pinned and must not grow.
+IDENTITY_SUMMARY_SUFFIX = "_identity_summary.json"
 # M093/S02 (SCOPE-03): the source-note prefix the byproduct recording pass
 # stamps on a recorded-but-not-searched out-of-scope person.  Kept here so the
 # note text and the code that writes it cannot drift.
@@ -4796,6 +4801,34 @@ def write_scope_summary(counts: dict, path: Path) -> dict:
             "byproduct_notes": counts["byproduct_notes"],
             "fallback_searches": counts["fallback_searches"],
             "fallback_cap": counts["fallback_cap"],
+        },
+        path,
+    )
+
+
+def write_identity_summary(counts: dict, path: Path) -> dict:
+    """Persist how unique this export's ``stable_id`` column actually is.
+
+    The five keys of :meth:`PersonGraph.stable_id_collision_counts`, in that
+    pinned order.  The stable id is derived from the name key plus
+    birth/death data, so identities the graph keeps apart on *parentage* are
+    content-identical and collide; a consumer binding across runs needs to
+    know how much of the column is ambiguous rather than assuming it is a
+    key (docs/open_tasks.md section 119).
+
+    Counts only -- never an id, a name, a place or a value (INV-05), so it is
+    safe to leave on for every run.  Same terminal writer contract as
+    :func:`write_run_summary`: fixed key order, deterministic bytes on an
+    unchanged run, parent directory created when absent, and the payload
+    returned so the caller can log it without re-reading.
+    """
+    return _write_counts_json(
+        {
+            "people": counts["people"],
+            "distinct_stable_ids": counts["distinct_stable_ids"],
+            "colliding_stable_ids": counts["colliding_stable_ids"],
+            "colliding_people": counts["colliding_people"],
+            "largest_collision": counts["largest_collision"],
         },
         path,
     )
@@ -6221,6 +6254,43 @@ def run_crawl(
     except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
         logger.warning(
             "Scope summary failed (%s: %s); continuing without it.",
+            type(exc).__name__, exc,
+        )
+
+    try:
+        identity_path = (
+            config.output_dir / f"{config.export_base_name}{IDENTITY_SUMMARY_SUFFIX}"
+        )
+        identity_summary = write_identity_summary(
+            graph.stable_id_collision_counts(), identity_path,
+        )
+        logger.info(
+            "Wrote identity summary: %s (%d people, %d distinct stable id(s), "
+            "%d id(s) shared by %d people, largest group %d)",
+            identity_path,
+            identity_summary["people"],
+            identity_summary["distinct_stable_ids"],
+            identity_summary["colliding_stable_ids"],
+            identity_summary["colliding_people"],
+            identity_summary["largest_collision"],
+        )
+        if identity_summary["colliding_stable_ids"]:
+            # The export's stable_id column is not a key in this run: say so
+            # once, loudly, so a consumer binding across runs does not treat
+            # it as one (section 119).
+            logger.warning(
+                "The stable_id column is not unique in this export: %d id(s) "
+                "are shared by %d people (largest group %d). Identities the "
+                "graph keeps apart on parentage are content-identical, so "
+                "they share an id; use the per-run P<n> handle when one "
+                "person must be named exactly.",
+                identity_summary["colliding_stable_ids"],
+                identity_summary["colliding_people"],
+                identity_summary["largest_collision"],
+            )
+    except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+        logger.warning(
+            "Identity summary failed (%s: %s); continuing without it.",
             type(exc).__name__, exc,
         )
 

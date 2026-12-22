@@ -468,6 +468,46 @@ class PersonGraph(
             death_place=person.death_place,
         )
 
+    def stable_id_collision_counts(self) -> dict[str, int]:
+        """How many exported people share a ``person_stable_id`` with another.
+
+        The stable id is derived from the name key plus birth/death data and
+        nothing else, so two identities the graph keeps apart on *parentage*
+        -- what the pair-aware parent-conflict split mints -- are
+        content-identical and collide. The id's contract ("a re-crawl that
+        renumbers ``P<n>`` still resolves the same person") is therefore not
+        satisfiable from content alone for that population.
+
+        Fixing it is not available cheaply: comparing names is forbidden
+        (INV-02), and adding parentage to the payload would both change on
+        later discovery and invalidate every binding already minted against
+        the current ``_IDENTITY_PAYLOAD_VERSION``. So the collision is
+        measured and reported, and a consumer that needs per-person identity
+        reads ``P<n>`` within a run (docs/open_tasks.md section 119).
+
+        Counts only -- never an id, a name or a value (INV-05)::
+
+            {"people", "distinct_stable_ids", "colliding_stable_ids",
+             "colliding_people", "largest_collision"}
+
+        ``largest_collision`` is the biggest group's size, or 0 when none
+        collide, so a single outlier group is visible behind the totals.
+        """
+        per_id: dict[str, int] = {}
+        people = 0
+        for person in self.people():
+            people += 1
+            stable_id = self.person_stable_id(person)
+            per_id[stable_id] = per_id.get(stable_id, 0) + 1
+        groups = [n for n in per_id.values() if n > 1]
+        return {
+            "people": people,
+            "distinct_stable_ids": len(per_id),
+            "colliding_stable_ids": len(groups),
+            "colliding_people": sum(groups),
+            "largest_collision": max(groups, default=0),
+        }
+
     def _new_id(self) -> str:
         pid = f"P{self._next_id}"
         self._next_id += 1
