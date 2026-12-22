@@ -13999,3 +13999,178 @@ posture:
 Either way INV-03's posture is already correct and must stay: the withhold
 keeps both people and writes a note naming the bound it used, which is the only
 reason this was findable from an export.
+
+## 119. Placeholder parent cells, and two identity keys that are not keys (2026-12-22)
+
+Three findings from chasing why one stable id carried fourteen exported
+records. One is fixed here; two are measured and reported rather than fixed,
+because their fixes are either harmful or a migration. Counts, years, code
+sites and field names only; no subject, person, place, URL or document text
+(INV-05).
+
+### 119.1 A placeholder parent cell was minting a person (FIXED)
+
+The corpus writes an unknown parent cell as a placeholder token. The
+family-sheet parser has refused these since the blanked-surname defect
+(section 86 item 2); the register parser's name-shape check
+(`registers._father_cell_is_name`) rejected only digit-bearing and dotted
+cells, so a placeholder was name-shaped and minted a person per occurrence:
+an unknown father column became an exported person whose given name is the
+placeholder, under the child's surname.
+
+Each parser owned its own copy of the vocabulary, which is how they drifted.
+They import each other only at function scope, so the set and the predicate
+now live in `normalization` (`PLACEHOLDER_NAME_TOKENS`,
+`is_placeholder_name_cell`), which both import at module scope;
+`extraction._NOT_A_NAME` and `_is_placeholder` keep their names and delegate.
+
+Four register parent-cell paths are guarded: REG-FM father (the one that was
+minting) and mother, and **both sides of REG-P's single Parents cell, which
+had no name-shape check at all**. Same refusal class as the existing non-name
+father cells, refused the same way -- no fabricated parent, while the child's
+own fact is still emitted (INV-03).
+
+Corpus prevalence, over the 806 documents the pinned subject's run reads:
+
+| placeholder shape | documents | cells |
+| --- | ---: | ---: |
+| bare `?` | 128 | 5,483 |
+| bare "no entry" | 103 | 12,086 |
+| bare "unknown" | 33 | 501 |
+| bare "none" | 14 | 121 |
+| bare "n/a" | 1 | 2 |
+
+That count is a **ceiling, not a cost**: most documents carrying placeholders
+are in formats the register parser refuses wholesale, so their cells never
+became candidates. The shipped cost was 15 nodes, stable across three
+exports. Measured on a clean zero-miss replay before and after:
+
+| | before | after |
+| --- | ---: | ---: |
+| placeholder-named nodes | 15 | **1** |
+| exported individuals | 4,556 | 4,541 |
+| records sharing a stable id | 159 | **146** |
+| closure `.ged` individuals | 850 | 850 |
+
+**No rollback flag**, deliberately: the sibling non-name rules ship without
+one, `register_candidates` takes no config, and a cell that states no name is
+not a policy choice. Flag this if the milestone posture should win instead.
+
+### 119.2 The surviving placeholder node is a different case, and should stay (OPEN, presentation only)
+
+One placeholder-named node survives the fix and should. It comes from a death
+register row whose remarks record a stillbirth and a lifespan in hours, and
+the placeholder sits in the **child's own name column**, not a parent column.
+There it means "this child existed and was never named", not "I do not know
+who this was" -- the opposite of 119.1, where minting a person fabricates one
+from absent data. Blanket-guarding the subject column would delete a real
+infant (INV-03's whole posture).
+
+What is wrong is only the **display name**: the export writes the placeholder
+as a given name. GEDCOM's own convention for an unnamed person is to omit
+`NAME` or to write the surname alone. Undesigned; a presentation change, not
+an identity one, and it must not reach the subject-column minting rule.
+
+### 119.3 The verdict stable key names more than one fact (CENSUSED, not fixed)
+
+`review_verdicts.stable_key_for_fact` keys a fact on its owner's **display
+name** -- for a relationship, the sorted name pair -- plus the field and
+value. No birth data, no stable person id, no parentage. So every
+relationship fact between any two people sharing those names collapses onto
+one key. A test pins the collision against the live key function.
+
+The gate resolved a verdict through a `stable_key -> fact` map built by
+**last-write-wins** over the export's fact map, so when two facts collided the
+winner depended on export iteration order and a verdict recorded against one
+edge was judged against another, with nothing said.
+
+`census_stable_key_ambiguity` now builds that map and counts where it is
+ambiguous. **Resolution is unchanged -- last write still wins** -- because
+refusing to resolve a colliding key would turn facts the gate currently finds
+into `correct_lost` and red the floor gate on an ambiguity nobody has been
+shown yet. Surfaced as a conditional console line and a
+`stable_key_ambiguity` block in the report JSON, kept outside `counts`
+(pinned against the golden baseline). Counts, fact kinds and field labels
+only -- the key embeds display names, so neither it nor any name enters the
+census.
+
+**Lead, not a conclusion:** this is the shape section 117.3 reports as "five
+reviewed-wrong parent-child facts share one stable key", and it is a
+candidate explanation for 117.4's sidecar carrying both `correct` and
+`incorrect` for what looks like one sibling pair -- two *different* edges
+sharing one key would read exactly that way, and the operator would not be
+contradicting themselves at all. **Unverified**: the verdict sidecar is not
+reachable from a fresh clone, so the test is to pull the records behind that
+key and check whether they name different person ids or different source
+documents. If they do, 117.4's framing needs rewriting before any work on
+derived siblings.
+
+### 119.4 The export's `stable_id` column is not a key (CENSUSED, not fixed)
+
+`person_stable_id` hashes the name key plus birth year/place and death
+year/place, and nothing else. Measured on the pinned subject: **138 ids shared
+by 297 of 4,556 exported people** (3.1%), multiplicity 129 pairs, seven
+triples, one group of four and one of fourteen. **Every colliding record is a
+distinct graph person** -- zero groups share a `P<n>` handle -- so this is not
+an export duplication bug but a genuine key collision between people the graph
+deliberately keeps apart.
+
+Two populations, with different causes:
+
+- **15 groups carry neither a birth nor a death date**, so the id reduces to
+  the name key alone. The group of fourteen was this, and 119.1's fix removed
+  it: these were placeholder nodes, not people.
+- **123 groups carry a birth date and share it**, differing only in recorded
+  parentage; 121 of 138 groups carry a recorded parentage. These are the
+  identities the **pair-aware parent-conflict split** mints, and they are
+  content-identical *by construction*: that split distinguishes people by
+  parentage, and the id payload does not include parentage.
+
+So the id's stated contract -- a re-crawl that renumbers `P<n>` still resolves
+the same person -- is **not satisfiable from content alone** for the second
+population.
+
+Not fixed, and not cheaply fixable. Comparing names is forbidden (INV-02, and
+these may really be different people). Adding parentage to the payload would
+both shift the id when parentage is later discovered -- destroying the
+cross-run stability it exists to provide -- and invalidate every binding
+already minted against the current `_IDENTITY_PAYLOAD_VERSION`: a migration,
+not a slice. An arrival-ordered disambiguator is worse, because section 117.8
+shows arrival order is itself not stable.
+
+What ships instead is `PersonGraph.stable_id_collision_counts` and a third
+counts-only artefact, `_identity_summary.json`, beside the scope summary --
+deliberately not new keys on the run summary, whose payload is pinned and must
+not grow. A run whose ids collide also logs one WARNING naming the counts and
+pointing a cross-run consumer at the per-run `P<n>` handle. The artefact is
+non-fatal: a failure to write it warns and continues.
+
+Trend across four exports of the same subject, newest last: 178, 175, 159,
+**146** colliding records. Improving, and 119.1 accounts for the last step.
+
+### 119.5 Priority, and what this record does not claim
+
+Ordering, after measurement revised it twice:
+
+1. **119.3** -- a verdict silently binding to the wrong edge is a correctness
+   problem in the instrument used to judge correctness, and it sits under two
+   open findings.
+2. **119.1** -- done. Small and local; its real harm was the two placeholder
+   nodes that had been linked into families as spouses.
+3. **119.4** -- the genuine design tension, biggest change, least urgent now
+   that the fourteen-record group is gone.
+
+Not claimed:
+
+- 119.3's connection to 117.3 and 117.4 is **a lead**. No sidecar record has
+  been examined.
+- 119.4 is a statement about the *export column*, not about the graph: within
+  one run `P<n>` names a person exactly, and the graph is right to keep these
+  identities apart.
+- 119.1's corpus table counts placeholder *cells*, not nodes they would mint.
+  The parsed-format subset was not isolated, so the real exposure is somewhere
+  between 1 and 5,483 and nearer the former.
+- Separately noted while reading the code: `AGENTS.md` still says REG-P is
+  unparsed, but `_parse_reg_p_rows` is wired into `register_candidates`. The
+  statement is stale; the architecture note needs correcting independently of
+  this section.
