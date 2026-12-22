@@ -1,30 +1,35 @@
 """The ``PersonGraph`` surface its mixins share, declared once.
 
 ``PersonGraph`` is a single class assembled from eight mixins (see
-``graph.py``), so a method in one mixin routinely calls a method another
-mixin defines and reads state that ``PersonGraph.__init__`` creates. A
-mixin's own module declares neither, so a type checker cannot resolve those
-accesses: before this module mypy reported 201 ``attr-defined`` errors
-across the eight, over 67 distinct method names.
+``graph.py``), so a method in one mixin calls methods another mixin defines
+and reads state that ``PersonGraph.__init__`` creates. A mixin's own module
+declares neither; this Protocol declares that shared surface so a type
+checker can resolve those accesses.
 
-Every mixin therefore inherits this Protocol -- but only for the checker::
+Every mixin inherits it -- but only for the checker::
 
     if TYPE_CHECKING:
         from .graph_surface import PersonGraphSurface as _Surface
     else:
         _Surface = object
 
-At runtime each mixin's base stays ``object``, so the MRO, the composition in
-``graph.py`` and ``person_graph_source()`` are all exactly as they were: this
-module adds no runtime behaviour. Being a Protocol is what lets the method
-bodies stay ``...`` without mypy's ``empty-body`` complaint.
+At runtime each mixin's base stays ``object``, so the MRO and
+``person_graph_source()`` are unaffected. Being a Protocol lets the method
+bodies stay ``...`` without mypy's ``empty-body`` error.
 
-Declaring the surface, rather than switching ``attr-defined`` off for the
-mixins, keeps a genuine typo an error: ``self.nope()`` still fails because it
-is absent here.
+Declaring the surface, rather than switching ``attr-defined`` off, keeps a
+genuine typo an error: ``self.nope()`` fails because it is absent here. That
+holds only in a mixin mypy actually checks. A mixin module still listed under
+``ignore_errors`` in ``[tool.mypy]`` (pyproject.toml) gets no checking at all
+until it leaves that list.
 
-``tests/test_graph_surface.py`` pins every declaration below against the real
-implementation on ``PersonGraph``, so the two cannot drift.
+A mixin that ASSIGNS one of these attributes declares it again on its own
+class. Otherwise mypy reports ``has-type`` at the assignment, because the
+``graph_vital_agreement -> graph`` import cycle stops it resolving the
+inherited type.
+
+``tests/test_graph_surface.py`` pins every declaration below, and every
+mixin re-declaration, against the real ``PersonGraph``.
 """
 
 from __future__ import annotations

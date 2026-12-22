@@ -53,10 +53,8 @@ jobs:
       - name: Install
         run: python3 -m pip install -e ".[dev,dot]"
 
-      # Gate, not a report: `[tool.mypy]` lists the modules still carrying
-      # pre-existing errors under `ignore_errors`, so this is green today and
-      # fails on a NEW error in any module that is already clean. The list only
-      # ever shrinks -- see docs/open_tasks.md section 117.
+      # Modules listed under `ignore_errors` in `[tool.mypy]` are quarantined;
+      # a new error in any other module fails this job.
       - name: mypy
         run: python3 -m mypy
 

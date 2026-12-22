@@ -25,14 +25,10 @@ from .models import ParentStatement, Person, Relationship
 from .normalization import VariantTable, person_identity_key
 
 if TYPE_CHECKING:
-    # Only the checker sees this base; at runtime it stays ``object``, so the
-    # MRO and ``person_graph_source()`` are unchanged. See graph_surface.py.
+    # See graph_surface.py.
     from .graph_surface import PersonGraphSurface as _Surface
 else:
     _Surface = object
-
-if TYPE_CHECKING:
-    pass
 
 
 class SpouseClusterMixin(_Surface):

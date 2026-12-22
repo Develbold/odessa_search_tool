@@ -22,15 +22,10 @@ from .normalization import PersonKey, VariantTable, normalize_name, person_ident
 from .sanity import MIN_MARRIAGE_AGE_YEARS, check_parent_child
 
 if TYPE_CHECKING:
-    # Only the checker sees this base; at runtime it stays ``object``, so the
-    # MRO and ``person_graph_source()`` are unchanged. See graph_surface.py.
+    # See graph_surface.py.
     from .graph_surface import PersonGraphSurface as _Surface
 else:
     _Surface = object
-
-if TYPE_CHECKING:
-
-    pass
 
 
 class StructuralIntegrityMixin(_Surface):

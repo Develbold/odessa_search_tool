@@ -14,6 +14,7 @@ the copy is checked rather than trusted:
   identical signature;
 * every attribute the surface declares is still created by
   ``PersonGraph.__init__``, with the identical annotation;
+* every attribute a mixin re-declares carries the surface's annotation;
 * the surface stays annotation-only at runtime -- no mixin actually inherits
   it, so the MRO and ``person_graph_source()`` are untouched.
 """
@@ -92,20 +93,25 @@ def test_every_declared_method_matches_person_graph(name: str):
 @pytest.mark.parametrize("name", sorted(PersonGraphSurface.__annotations__))
 def test_every_declared_attribute_is_created_by_init(name: str):
     init = _init_annotations()
-    # The guard flags and the two networkx graphs are assigned without an
-    # annotation in __init__; the rest carry one, and that is what is compared.
-    if name not in init:
-        source = _GRAPH_PY.read_text(encoding="utf-8")
-        assert f"self.{name} = " in source, (
-            f"graph_surface declares {name!r}, which PersonGraph.__init__ "
-            "never creates"
-        )
-        return
+    assert name in init, (
+        f"graph_surface declares {name!r}, which PersonGraph.__init__ never "
+        "creates with an annotation; annotate it there so its type is pinned"
+    )
     assert PersonGraphSurface.__annotations__[name] == init[name], (
         f"{name}: graph_surface says "
         f"{PersonGraphSurface.__annotations__[name]!r}, __init__ says "
         f"{init[name]!r}"
     )
+
+
+@pytest.mark.parametrize("mixin", _MIXINS, ids=lambda cls: cls.__name__)
+def test_every_mixin_redeclaration_matches_the_surface(mixin: type):
+    surface = PersonGraphSurface.__annotations__
+    for name, annotation in inspect.get_annotations(mixin).items():
+        assert surface.get(name) == annotation, (
+            f"{mixin.__name__}.{name} is declared {annotation!r}, the surface "
+            f"says {surface.get(name)!r}"
+        )
 
 
 def test_the_surface_is_not_inherited_at_runtime():

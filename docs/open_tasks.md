@@ -13502,89 +13502,64 @@ was the false positive. `--audit` is pool-clean again (0 findings).
 gates clean over the tree: watchlist scan 0 hits, exact full-names gate 0 hits
 across 3552 names in 1 surface.
 
-## 117. mypy adopted and gated in CI: 488 errors down to 291, all of them quarantined (2026-12-22)
+## 117. mypy gates CI, but 31 modules -- six of the eight graph mixins among them -- are not checked at all (2026-12-22)
 
-**What landed.** `mypy>=2.5` in the `dev` extra, a `[tool.mypy]` block, and a
-`types` job in `.github/workflows/ci.yml` that runs `python3 -m mypy` and is
-required by the aggregate `ci` job. `files = ["odessa_tool"]`, so bare `mypy`
-checks the package and nothing else; `tests/` stays out of scope because its
-helpers omit annotations by convention and its 171k lines would bury the
-package's own findings. `networkx` is the only dependency without type
-information -- requests, beautifulsoup4, matplotlib, pydot and rich all ship
-`py.typed` -- so `ignore_missing_imports` is scoped to `networkx`/`networkx.*`
-rather than set globally, which keeps a genuinely missing import an error
-(499 errors without that one override, 488 with it).
+**State.** A required `types` CI job runs `python3 -m mypy` over
+`odessa_tool` (63 modules). 32 modules are checked strictly; the other 31 are
+listed under `ignore_errors` in `[tool.mypy]` and carry the 291 errors mypy
+found at adoption. The surface the eight `PersonGraph` mixins share is
+declared once in `odessa_tool/graph_surface.py` (see its docstring for the
+mechanism) and pinned to the live class by `tests/test_graph_surface.py`.
 
-**The structural fix: 201 errors to 0, with no runtime change.**
-`odessa_tool/graph_surface.py` declares, once, the state and the 67 methods
-the eight `PersonGraph` mixins share. Before it, mypy could not resolve a call
-one mixin makes into another (`parents_of`, `children_of`, `_family_index`,
-`_record_consistency_change`, ...) nor the state `__init__` creates, and
-reported **201 `attr-defined` errors across the eight mixins**. Each mixin now
-inherits it FOR THE CHECKER ONLY::
+**What the quarantine costs.** `ignore_errors` switches off every error code
+for a listed module, so a NEW error in one of them passes CI -- not only the
+pre-existing ones. That includes six of the eight mixins
+(`graph_chronology`, `graph_identity`, `graph_identity_merge`,
+`graph_integrity`, `graph_reconciliation`, `graph_spouse_clusters`) and
+`graph.py` itself: a `self.nope_typo()` planted in `graph_chronology` or
+`graph_integrity` passes mypy, while the same typo in `graph_families` fails
+it. Until a mixin leaves the list, the surface buys it nothing in CI.
 
-    if TYPE_CHECKING:
-        from .graph_surface import PersonGraphSurface as _Surface
-    else:
-        _Surface = object
+Two ways to narrow that, not yet done:
 
-At runtime every mixin's base stays `object`, so the MRO, `graph.py`'s
-composition and `person_graph_source()` are untouched -- verified by
-`tests/test_graph_surface.py`, which also pins all 67 signatures and 43
-attribute annotations against the live `PersonGraph` so the copy cannot drift
-(112 checks). Being a `Protocol` is what lets the stub bodies stay `...`.
+1. Replace each module's `ignore_errors` with a `disable_error_code` list
+   limited to the codes it carries today. None of the 291 is `attr-defined`
+   in a graph mixin, so `attr-defined` could stay on for all eight at once.
+2. Enforce "remove a module once it is clean": nothing does today, and mypy
+   does not warn about an override that suppresses nothing. A CI step that
+   runs mypy with the overrides off and fails when a listed module reports
+   zero errors would make the list shrink-only.
 
-Declaring the surface, rather than switching `attr-defined` off for the
-mixins, keeps a genuine typo an error: `self.nope()` still fails, because it
-is absent from the surface. Ten attributes are additionally re-declared on the
-three mixins that ASSIGN them, because mypy cannot resolve an inherited
-attribute's type at an assignment site through the pre-existing
-`graph_vital_agreement -> graph` import cycle.
-
-**Where the count went.** 488 -> 391 (resolving the mixin attributes unmasked
-`arg-type` errors that `Any` had been hiding) -> 304 (after restoring the
-`@staticmethod` on `_record_consistency_change`'s stub, which had inflated
-`misc` to 48) -> 291 (after the ten assignment-site declarations cleared
-`has-type`). Remaining categories:
+**The 291, by category:**
 
     arg-type 95 | attr-defined 59 | assignment 46 | union-attr 35
-    call-overload 15 | return-value 11 | operator 11
+    call-overload 15 | return-value 11 | operator 11 | no-redef 7
 
-**The ratchet, which is why CI is green.** The 291 are pre-existing debt in 31
-modules, listed under `ignore_errors` in `[tool.mypy]` with their counts. The
-other 31 modules of the package are gated strictly, so a new error in a clean
-module fails CI -- verified by adding `def _gate_probe(x: int) -> str: return x`
-to `models.py` and watching mypy fail, then reverting. The list only shrinks.
+**Biggest clusters, each a systematic cause rather than N judgements.**
+`registers.py` holds 81: 42 are attribute reads `_MarriageRow` does not
+declare (`given`, `surname`, ...), 12 are `int()` over an `object`-typed value
+(from line 958) and 3 iterate that same `object` (lines 963, 1415, 1681).
+Then `extraction.py` 35, `review_harness.py` 32, `review_explorer.py` 31,
+`crawl.py` 22. Clearing these changes what the code does with those values,
+not just their annotations, so each belongs in a pass verified against
+behaviour. Reproduce the counts with the overrides switched off:
+`sed 's/^ignore_errors = true$/ignore_errors = false/' pyproject.toml >
+/tmp/m.toml && mypy --config-file /tmp/m.toml`.
 
-**Biggest remaining clusters, each a systematic cause rather than N
-judgements.** `registers.py` holds 124 of the 291: 45 are an `object`-typed
-container being iterated (`"object" has no attribute "__iter__"`, lines 963
-and 1415) and 12 are `int()` over that same `object`. `extraction.py` 35,
-`review_harness.py` 34, `review_explorer.py` 31, `crawl.py` 22. Fixing these
-means changing what the code does with those values, not just annotating them,
-so they are deliberately left for a pass that can be verified against
-behaviour rather than folded into the adoption.
+**One real defect found.** `odessa_tool/cli.py:977` passes `frozenset[str]` to
+`write_gedcom`'s `only_person_ids`, typed `set[str] | None` (`arg-type`).
+Harmless at runtime -- the callee only tests membership -- but a genuine
+signature mismatch. `arg-type` is where further real defects are most likely.
 
-**Already paid for itself.** `odessa_tool/cli.py:977` passes `frozenset[str]`
-to `write_gedcom`'s `only_person_ids`, which is typed `set[str] | None`
-(`arg-type`). Harmless at runtime -- the callee only tests membership -- but a
-real signature mismatch, found on the first run. `arg-type` (95) is where
-further real defects are most likely.
+**`python_version = "3.14"` disagrees with the support floor.**
+`requires-python = ">=3.10"`, ruff's `target-version = "py310"` and the CI
+test matrix (3.10, 3.12) all say 3.10. With 3.14 pinned, a 3.11+-only name
+passes the gate: `from datetime import UTC` in a checked module passes mypy at
+3.14 and fails it at `--python-version 3.10`. Moving the pin costs nothing --
+the count is 291 at both -- and would make mypy check the floor; the `types`
+job's `python-version` would move with it. Open decision.
 
-**`python_version` is pinned to 3.14, which disagrees with every other signal
-in the repo.** `requires-python = ">=3.10"`, ruff's `target-version = "py310"`,
-and the CI test matrix covers **3.10 and 3.12**; only the dev venv and the new
-`types` job are 3.14. The pin costs nothing today -- the count was **488 at
-both 3.10 and 3.14** -- but mypy no longer guards the floor the test matrix
-exercises, so a 3.11+-only stdlib API would pass mypy and fail the 3.10 job at
-runtime. Either move the pin to 3.10 (one line, matches ruff) or raise
-`requires-python` and the matrix to match. Left pinned per instruction;
-recorded here because the next person will hit it.
-
-**Alternative measured.** `ty` 1.5.0 (Astral, same vendor as ruff) reports 396
-diagnostics in **0.4s** against mypy's 488 in **7.9s** over the same 65k lines.
-It is fast enough for a pre-commit hook rather than CI only, and would put the
-toolchain on one vendor. mypy was chosen because its diagnostics are stable
-across releases, which matters for a gate in a repo built on pinned
-invariants, and for the stub ecosystem. Worth revisiting once the ratchet is
-short.
+**Alternative measured.** `ty` 1.5.0 reported 396 diagnostics in 0.4s against
+mypy's 488 in 7.9s over the same 65k lines, before the surface landed. mypy
+was chosen for diagnostics that are stable across releases, which a gate
+needs. Worth revisiting once the quarantine is short.

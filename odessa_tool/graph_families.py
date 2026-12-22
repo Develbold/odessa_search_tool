@@ -8,14 +8,10 @@ from .graph_identity_keys import _same_identity_name, _shipped_variant_table
 from .models import FamilyGroup
 
 if TYPE_CHECKING:
-    # Only the checker sees this base; at runtime it stays ``object``, so the
-    # MRO and ``person_graph_source()`` are unchanged. See graph_surface.py.
+    # See graph_surface.py.
     from .graph_surface import PersonGraphSurface as _Surface
 else:
     _Surface = object
-
-if TYPE_CHECKING:
-    pass
 
 
 class FamilyViewMixin(_Surface):

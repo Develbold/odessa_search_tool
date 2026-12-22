@@ -62,11 +62,6 @@ indent-style = "space"
 "odessa_tool/review_harness.py" = ["I001"]
 
 # ── mypy (static types) ─────────────────────────────────────────────────────
-# Adopted as a reporting tool, NOT yet a gate: the baseline is 488 errors over
-# the 62 files of `odessa_tool` (docs/open_tasks.md records the breakdown and
-# the one change that clears most of it). Wiring it into CI before that is
-# worked down would just turn the job red on every push.
-#
 # `tests/` is deliberately out of scope: its helpers omit annotations by
 # convention (`def _person(graph, given, surname):`), so including the 171k
 # lines there would bury the package's own findings.
@@ -83,11 +78,11 @@ module = ["networkx", "networkx.*"]
 ignore_missing_imports = true
 
 # ── The ratchet ─────────────────────────────────────────────────
-# The 31 modules still carrying the errors mypy found when it was adopted
-# (291 in total). Every entry is PRE-EXISTING debt, never a new error: the
-# other 31 modules of the package are gated strictly, so a new error in a
-# clean module fails CI. This list only shrinks -- do not add to it. The
-# breakdown and the plan are in docs/open_tasks.md section 117.
+# Modules whose errors predate mypy's adoption (291 in 31 modules). The other
+# 32 are checked strictly, so a new error there fails CI; a listed module is
+# not checked AT ALL, so a new error in it passes. Remove a module once it is
+# clean and never add one -- nothing enforces that, so it is on the reviewer.
+# Counts at adoption; see docs/open_tasks.md section 117.
 #
 #   registers 81 | extraction 35 | review_harness 32 | review_explorer 31
 #   crawl 22 | site 11 | graph 9 | graph_identity_merge 9

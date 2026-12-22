@@ -35,14 +35,10 @@ from .normalization import (
 )
 
 if TYPE_CHECKING:
-    # Only the checker sees this base; at runtime it stays ``object``, so the
-    # MRO and ``person_graph_source()`` are unchanged. See graph_surface.py.
+    # See graph_surface.py.
     from .graph_surface import PersonGraphSurface as _Surface
 else:
     _Surface = object
-
-if TYPE_CHECKING:
-    pass
 
 
 class IdentityResolutionMixin(_Surface):

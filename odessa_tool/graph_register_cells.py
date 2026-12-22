@@ -22,22 +22,14 @@ from .normalization import (
 from .sanity import parse_date
 
 if TYPE_CHECKING:
-    # Only the checker sees this base; at runtime it stays ``object``, so the
-    # MRO and ``person_graph_source()`` are unchanged. See graph_surface.py.
+    # See graph_surface.py.
     from .graph_surface import PersonGraphSurface as _Surface
 else:
     _Surface = object
 
-if TYPE_CHECKING:
-
-    pass
-
 
 class RegisterCellMixin(_Surface):
-    # Re-declared here, although ``PersonGraphSurface`` already has them: mypy
-    # cannot resolve an inherited attribute's type at an ASSIGNMENT site in
-    # this module (the graph_vital_agreement -> graph import cycle defers it),
-    # and these are the attributes this mixin writes rather than only reads.
+    # Assigned in this mixin; see graph_surface.py.
     _parent_cell_sex_claims: list[tuple[str, str, FactSource]]
 
     def record_parent_cell_sex(
