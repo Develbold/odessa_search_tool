@@ -15,7 +15,62 @@ from typing import Iterable
 
 import networkx as nx
 
+# A name carrying ``noqa: F401`` in the imports below is unused HERE and
+# imported only so that ``graph.<name>`` keeps resolving for callers that
+# predate the module split (tests, scripts). The marker is what stops
+# ``ruff --fix`` deleting them.
 from . import person_identity
+from .graph_chronology import ChronologyMixin
+from .graph_families import FamilyViewMixin
+from .graph_identity import IdentityResolutionMixin
+from .graph_identity_keys import (
+    _COMPOSITE_SUFFIX_PREFIX,
+    _canonical_identity_suffix,
+    _composite_identity_suffix,  # noqa: F401
+    _statement_identity_suffix,  # noqa: F401
+    build_parent_statement,  # noqa: F401
+)
+from .graph_identity_merge import IdentityMergeMixin
+from .graph_integrity import StructuralIntegrityMixin
+from .graph_reconciliation import FamilyReconciliationMixin
+from .graph_records import (
+    _GENERATION_DELTA,
+    _SUBJECT_IS_CHILD_ROLES,  # noqa: F401
+    _SUBJECT_IS_PARENT_ROLES,  # noqa: F401
+    IDENTITY_EVIDENCE_EXACT,  # noqa: F401
+    IDENTITY_EVIDENCE_FRAGMENT,  # noqa: F401
+    IDENTITY_EVIDENCE_UNION,  # noqa: F401
+    MAX_DISTINCT_SPOUSES,  # noqa: F401
+    MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS,  # noqa: F401
+    MAX_PARENTS_PER_CHILD,  # noqa: F401
+    DeferredParentChildClaim,
+    Lineage,
+    _symmetric_endpoint_order,  # noqa: F401
+    build_relationship,  # noqa: F401
+    logger,
+)
+from .graph_register_cells import RegisterCellMixin
+from .graph_spouse_clusters import SpouseClusterMixin
+from .graph_vital_agreement import (
+    _CONFLICT_FIELD_LABELS,
+    _DATE_FIELDS,
+    _DEATH_FIELDS,
+    _PLACE_FIELDS,
+    _VITAL_FIELD_LABELS,  # noqa: F401
+    CONFLICTING_YEAR_GAP_THRESHOLD,  # noqa: F401
+    _birth_death_lifespan_allows,  # noqa: F401
+    _cluster_spouses_by_birth,  # noqa: F401
+    _date_disagreement_subject,
+    _date_refines,
+    _death_precedes_birth,  # noqa: F401
+    _describe_conflict,
+    _describe_death_disagreement,
+    _describe_place_merge,
+    _extract_year,
+    _fact_positively_agrees_with_variant,  # noqa: F401
+    _place_merge_note,
+    _spouse_years_conflict,  # noqa: F401
+)
 from .models import (
     STATEMENT_FIELDS,
     FactSource,
@@ -30,57 +85,6 @@ from .normalization import (
     normalize_display_casing,
     person_identity_key,
 )
-from .graph_identity_keys import (
-    _canonical_identity_suffix,
-    _statement_identity_suffix,
-    _COMPOSITE_SUFFIX_PREFIX,
-    _composite_identity_suffix,
-    build_parent_statement,
-)
-from .graph_vital_agreement import (
-    CONFLICTING_YEAR_GAP_THRESHOLD,
-    _VITAL_FIELD_LABELS,
-    _extract_year,
-    _birth_death_lifespan_allows,
-    _death_precedes_birth,
-    _CONFLICT_FIELD_LABELS,
-    _describe_conflict,
-    _fact_positively_agrees_with_variant,
-    _DATE_FIELDS,
-    _PLACE_FIELDS,
-    _DEATH_FIELDS,
-    _date_refines,
-    _date_disagreement_subject,
-    _describe_death_disagreement,
-    _place_merge_note,
-    _describe_place_merge,
-    _spouse_years_conflict,
-    _cluster_spouses_by_birth,
-)
-from .graph_records import (
-    Lineage,
-    MAX_PARENTS_PER_CHILD,
-    MAX_DISTINCT_SPOUSES,
-    IDENTITY_EVIDENCE_EXACT,
-    IDENTITY_EVIDENCE_FRAGMENT,
-    IDENTITY_EVIDENCE_UNION,
-    MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS,
-    _GENERATION_DELTA,
-    DeferredParentChildClaim,
-    logger,
-    _SUBJECT_IS_CHILD_ROLES,
-    _SUBJECT_IS_PARENT_ROLES,
-    _symmetric_endpoint_order,
-    build_relationship,
-)
-from .graph_identity import IdentityResolutionMixin
-from .graph_families import FamilyViewMixin
-from .graph_integrity import StructuralIntegrityMixin
-from .graph_spouse_clusters import SpouseClusterMixin
-from .graph_reconciliation import FamilyReconciliationMixin
-from .graph_identity_merge import IdentityMergeMixin
-from .graph_register_cells import RegisterCellMixin
-from .graph_chronology import ChronologyMixin
 
 
 class PersonGraph(
@@ -158,8 +162,9 @@ class PersonGraph(
         by shared name records no edge -- the crawl withholds the parent
         edge and the row's spouse pair, keeping both Person nodes with an
         INV-03 note; with it False the pre-M097 linking is restored exactly.
-        The predicate lives in ``crawl.py``; this flag is the one setting
-        both the record-time and the register mother-cell site read.
+        The predicate lives in ``crawl_edge_withholding.py``; this flag is
+        the one setting both the record-time and the register mother-cell
+        site read.
 
         ``cross_row_family_guard`` is the M097/S02 (R189) cross-row family
         grouping guard's field rollback (see ``config.CrawlConfig``): with it
@@ -182,8 +187,8 @@ class PersonGraph(
         child keeps its date and an INV-03 note, both Person nodes stay, and
         no edge (and therefore no exported family) is recorded. With it False
         the pre-M097 linking of that mixed-row shape is restored exactly. The
-        predicate lives in ``crawl.py``; this flag is the one setting the
-        parent-child record-time site reads.
+        predicate lives in ``crawl_edge_withholding.py``; this flag is the
+        one setting the parent-child record-time site reads.
 
         ``register_variant_dedup`` is the M097/S04 (R191) parent-pair+birth
         identity key's field rollback (see ``config.CrawlConfig``): with it
@@ -446,7 +451,8 @@ class PersonGraph(
 
         The canonicalization is :mod:`odessa_tool.person_identity`'s
         contract (its copy of ``_canonical_identity_suffix`` is pinned
-        against this module's helper by the S03 property test). Any
+        against ``graph_identity_keys``'s helper by the S03 property
+        test). Any
         change to the canonical parts -- name key or the four
         disambiguating data fields -- must bump
         ``person_identity._IDENTITY_PAYLOAD_VERSION``; otherwise every
@@ -1242,7 +1248,8 @@ class PersonGraph(
         Computes ``_phase2_descendants`` as everyone currently reachable
         downward from ``direct_ancestors`` via parent-child edges, then
         flips ``_phase2_active`` so ``is_phase2_descendant`` (and, through
-        it, SearchQueue's classification and crawl.py's enqueue gates)
+        it, SearchQueue's classification and ``crawl_gating``'s enqueue
+        gates)
         start consulting the ancestor-anchored scope instead of
         root-relative lineage.  Idempotent: a second call is a no-op.  The
         scope grows afterward as ``add_relationship`` links a descendant

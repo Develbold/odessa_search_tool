@@ -5,13 +5,13 @@ from __future__ import annotations
 import logging
 
 from . import sanity
+from .crawl_identity import (
+    _recorded_agreeing_spouse,
+)
 from .extraction import ParentChildFact, split_full_name
 from .graph import PersonGraph
 from .models import Evidence, Person, Relationship
 from .normalization import VariantTable, normalize_display_casing, person_identity_key
-from .crawl_identity import (
-    _recorded_agreeing_spouse,
-)
 
 
 def _stated_parent_pair_parts(

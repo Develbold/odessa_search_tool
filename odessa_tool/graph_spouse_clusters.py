@@ -3,28 +3,44 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
+
 import networkx as nx
 
-from .models import ParentStatement, Person, Relationship
-from .normalization import VariantTable, person_identity_key
 from .graph_identity_keys import _same_identity_name
-from .graph_vital_agreement import (
-    _windows_are_concurrent,
-    _extract_year,
-    _spouse_years_conflict,
-    _spouse_year_positively_agrees_with,
-    _cluster_spouses_by_birth,
-)
 from .graph_records import (
     MIN_DATED_CHILDREN_PER_CONCURRENT_UNION,
     FamilyConsistencyChange,
-    logger,
     _symmetric_endpoint_order,
+    logger,
 )
+from .graph_vital_agreement import (
+    _cluster_spouses_by_birth,
+    _extract_year,
+    _spouse_year_positively_agrees_with,
+    _spouse_years_conflict,
+    _windows_are_concurrent,
+)
+from .models import ParentStatement, Person, Relationship
+from .normalization import VariantTable, person_identity_key
+
+if TYPE_CHECKING:
+    from .models import FactSource
 
 
 class SpouseClusterMixin:
-    """Splitting fused spouse clusters and concurrent unions into separate identities."""
+    # Annotation-only declarations of the state ``PersonGraph.__init__``
+    # creates: this mixin reads them off ``self``, and nothing here binds a
+    # value (no runtime effect). Keep the types in step with ``graph.py``.
+    _generation: dict[str, int]
+    _identity_version: int
+    _marriage_provenance: dict[frozenset[str], dict[str, FactSource]]
+    _marriage_version: int
+    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
+    _parent_child_graph: nx.DiGraph
+    _people: dict[str, Person]
+    _topology_version: int
+    g: nx.MultiDiGraph
 
     def split_concurrent_spouse_cluster(
         self, person_id: str, spouse_id: str,

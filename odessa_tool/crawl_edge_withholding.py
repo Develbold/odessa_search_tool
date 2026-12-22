@@ -9,7 +9,6 @@ from .extraction import MarriageFact, ParentChildFact
 from .graph import MAX_DISTINCT_SPOUSES, PersonGraph
 from .models import Person, RelationCandidate
 
-
 # M097/S01 (R188) withhold vocabulary. One name-free ledger line per
 # withheld edge carries this reason code plus the two person ids (INV-05:
 # never a name, place or document text). See README.md.

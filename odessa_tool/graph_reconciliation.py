@@ -3,7 +3,16 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
+from .graph_records import FamilyConsistencyChange
+from .graph_records import logger as _graph_logger
+from .graph_vital_agreement import (
+    CONFLICTING_YEAR_GAP_THRESHOLD,
+    MAX_CHILD_EVENT_LINK_YEARS,
+    _death_precedes_birth,
+    _extract_year,
+)
 from .models import STATEMENT_FIELDS, ParentStatement, Person, Relationship
 from .normalization import (
     VariantTable,
@@ -18,17 +27,23 @@ from .sanity import (
     death_date_precedes_birth_date,
     parse_date,
 )
-from .graph_vital_agreement import (
-    CONFLICTING_YEAR_GAP_THRESHOLD,
-    MAX_CHILD_EVENT_LINK_YEARS,
-    _extract_year,
-    _death_precedes_birth,
-)
-from .graph_records import FamilyConsistencyChange
+
+if TYPE_CHECKING:
+    import networkx as nx
 
 
 class FamilyReconciliationMixin:
-    """Post-crawl family-consistency reconciliation and the moves of death and birth facts it makes."""
+    # Annotation-only declarations of the state ``PersonGraph.__init__``
+    # creates: this mixin reads them off ``self``, and nothing here binds a
+    # value (no runtime effect). Keep the types in step with ``graph.py``.
+    _date_tallies: dict[str, dict[str, dict[str, set[str]]]]
+    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
+    _parent_child_graph: nx.DiGraph
+    _people: dict[str, Person]
+    _topology_version: int
+    _withheld_parent_child_pairs: set[tuple[str, str]]
+    g: nx.MultiDiGraph
+    impossible_fact_withholding: bool
 
     # ------------------------------------------------------------------
     # Post-crawl family consistency and event linking (M050/S05 T03)
@@ -244,7 +259,10 @@ class FamilyReconciliationMixin:
         born the same year but holding their own families stay split for a
         human rather than being merged by the tolerance alone.
         """
-        log = logger or logging.getLogger(__name__)
+        # The fallback is the PINNED logger, never ``getLogger(__name__)``:
+        # this module's own name is a sibling of ``odessa_tool.graph``, which
+        # the log consumers filter on (see ``graph_records.logger``).
+        log = logger or _graph_logger
         changes: list[FamilyConsistencyChange] = []
 
         self._reconcile_children_with_mothers(changes, log)

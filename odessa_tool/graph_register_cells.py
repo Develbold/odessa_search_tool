@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
+from .graph_records import FamilyConsistencyChange, _symmetric_endpoint_order
+from .graph_vital_agreement import (
+    _birth_death_lifespan_allows,
+    _describe_conflict,
+    _fact_positively_agrees_with_variant,
+)
 from .models import FactSource, Relationship
 from .normalization import (
     VariantTable,
@@ -13,16 +20,22 @@ from .normalization import (
     person_identity_key,
 )
 from .sanity import parse_date
-from .graph_vital_agreement import (
-    _birth_death_lifespan_allows,
-    _describe_conflict,
-    _fact_positively_agrees_with_variant,
-)
-from .graph_records import FamilyConsistencyChange, _symmetric_endpoint_order
+
+if TYPE_CHECKING:
+    import networkx as nx
+
+    from .models import Person
 
 
 class RegisterCellMixin:
-    """Register parent-cell attribution: re-deriving and re-attributing parent edges from register rows."""
+    # Annotation-only declarations of the state ``PersonGraph.__init__``
+    # creates: this mixin reads them off ``self``, and nothing here binds a
+    # value (no runtime effect). Keep the types in step with ``graph.py``.
+    _parent_cell_sex_claims: list[tuple[str, str, FactSource]]
+    _parent_child_graph: nx.DiGraph
+    _people: dict[str, Person]
+    _topology_version: int
+    g: nx.MultiDiGraph
 
     def record_parent_cell_sex(
         self, parent_id: str, sex: str, fact_source: FactSource,

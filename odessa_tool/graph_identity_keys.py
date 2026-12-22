@@ -5,6 +5,9 @@ from __future__ import annotations
 import hashlib
 from functools import lru_cache
 
+from .graph_vital_agreement import (
+    _extract_year,
+)
 from .models import (
     FactSource,
     ParentStatement,
@@ -20,9 +23,6 @@ from .normalization import (
     normalize_name,
     normalize_place,
     person_identity_key,
-)
-from .graph_vital_agreement import (
-    _extract_year,
 )
 
 

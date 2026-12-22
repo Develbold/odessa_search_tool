@@ -2,8 +2,28 @@
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
+from .graph_identity_keys import (
+    _COMPOSITE_SUFFIX_PREFIX,
+    _canonical_identity_suffix,
+    _composite_identity_suffix,
+    _stated_identity_datums,
+    _statement_identity_suffix,
+)
+from .graph_records import MAX_PARENTS_PER_CHILD, logger
+from .graph_vital_agreement import (
+    _birth_within_child_lifespan_of_death,
+    _date_less_died_vs_dated_death,
+    _death_precedes_birth,
+    _describe_conflict,
+    _distinct_dated_death_events,
+    _extract_year,
+    _fact_parents_agree_with_existing,
+    _fact_positively_agrees_with_variant,
+    _fact_states_the_same_vitals,
+)
 from .models import DeathContext, ParentStatement, Person
 from .normalization import (
     PersonKey,
@@ -13,29 +33,23 @@ from .normalization import (
     normalize_place,
     person_identity_key,
 )
-from .graph_identity_keys import (
-    _canonical_identity_suffix,
-    _statement_identity_suffix,
-    _COMPOSITE_SUFFIX_PREFIX,
-    _stated_identity_datums,
-    _composite_identity_suffix,
-)
-from .graph_vital_agreement import (
-    _extract_year,
-    _distinct_dated_death_events,
-    _date_less_died_vs_dated_death,
-    _birth_within_child_lifespan_of_death,
-    _fact_parents_agree_with_existing,
-    _death_precedes_birth,
-    _describe_conflict,
-    _fact_positively_agrees_with_variant,
-    _fact_states_the_same_vitals,
-)
-from .graph_records import MAX_PARENTS_PER_CHILD, logger
+
+if TYPE_CHECKING:
+    import networkx as nx
 
 
 class IdentityResolutionMixin:
-    """Identity-suffix resolution for the person graph: which same-named people are one identity (INV-02)."""
+    # Annotation-only declarations of the state ``PersonGraph.__init__``
+    # creates: this mixin reads them off ``self``, and nothing here binds a
+    # value (no runtime effect). Keep the types in step with ``graph.py``.
+    _composite_suffixes: dict[tuple[str, str], list[str]]
+    _identity_index: dict[tuple[str, str, str | None], str]
+    _parent_child_graph: nx.DiGraph
+    _people: dict[str, Person]
+    agreeing_suffix_rejoin: bool
+    exact_suffix_identity_route: bool
+    parent_statement_identity_guard: bool
+    source_less_mint_guard: bool
 
     def identity_index_snapshot(
         self,

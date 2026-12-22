@@ -3,26 +3,43 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
-from .models import RelationType
-from .normalization import PersonKey, VariantTable, normalize_name, person_identity_key
-from .sanity import MIN_MARRIAGE_AGE_YEARS, check_parent_child
 from .graph_identity_keys import _fold_umlaut_surname
-from .graph_vital_agreement import (
-    _extract_year,
-    _contested_death_could_spare_child,
-    _spouse_years_conflict,
-    _windows_overlap,
-)
 from .graph_records import (
     MAX_PARENTS_PER_CHILD,
     MAX_SPOUSE_GENERATION_YEAR_DELTA,
     FamilyConsistencyChange,
 )
+from .graph_vital_agreement import (
+    _contested_death_could_spare_child,
+    _extract_year,
+    _spouse_years_conflict,
+    _windows_overlap,
+)
+from .models import RelationType
+from .normalization import PersonKey, VariantTable, normalize_name, person_identity_key
+from .sanity import MIN_MARRIAGE_AGE_YEARS, check_parent_child
+
+if TYPE_CHECKING:
+    import networkx as nx
+
+    from .models import FactSource, Person
 
 
 class StructuralIntegrityMixin:
-    """Structural integrity checks and edge withholding for the person graph (INV-03: reject the edge, never the person)."""
+    # Annotation-only declarations of the state ``PersonGraph.__init__``
+    # creates: this mixin reads them off ``self``, and nothing here binds a
+    # value (no runtime effect). Keep the types in step with ``graph.py``.
+    _marriage_provenance: dict[frozenset[str], dict[str, FactSource]]
+    _marriage_version: int
+    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
+    _parent_child_graph: nx.DiGraph
+    _people: dict[str, Person]
+    _topology_version: int
+    _withheld_parent_child_pairs: set[tuple[str, str]]
+    g: nx.MultiDiGraph
+    spouse_generation_conflict_guard: bool
 
     def withhold_relationship(
         self, person_a_id: str, person_b_id: str, rel_type: str, note: str,

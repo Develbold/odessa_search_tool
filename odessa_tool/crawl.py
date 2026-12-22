@@ -11,11 +11,85 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+# A name carrying ``noqa: F401`` in the imports below is unused HERE and
+# imported only so that ``crawl.<name>`` keeps resolving for callers that
+# predate the module split (tests, scripts). The marker is what stops
+# ``ruff --fix`` deleting them.
 from . import presence, sanity
 from .candidate_facts import CandidateStore
 from .config import CrawlConfig
+from .crawl_cell_resolution import (
+    FATHER_WITHHOLD_SECOND_FAMILY,
+    MOTHER_WITHHOLD_GRANDMOTHER,  # noqa: F401
+    MOTHER_WITHHOLD_IMPOSSIBLE,  # noqa: F401
+    MOTHER_WITHHOLD_UNRECONCILED,
+    SECOND_FAMILY_NOTE_TEMPLATE,  # noqa: F401
+    _corroborated_mother_cells,
+    _has_stale_father_generation_edge,
+    _is_married_name_cell,
+    _is_only_member_of_stated_family,
+    _mother_corroboration_key,
+    _register_father_cell_generation_resolution,
+    _register_mother_cell_resolution,
+    _second_family_isolation_note,
+    _states_distinct_second_family,
+    _withhold_stale_father_generation_edges,
+)
+from .crawl_edge_withholding import (
+    ATOMIC_ROW_WITHHOLD_MIXED_ROW,
+    PARENT_SPOUSE_WITHHOLD_CONTRADICTED,
+    _ambiguous_parent_cell_contradiction,
+    _external_death_conflict_spouse,
+    _mixed_row_fact_attribution,
+    _note_spouse_generation_collision,
+    _recorded_marriage_context,
+    _register_parent_couple_violation,
+    _rekey_marriage_pair,
+    _spouse_generation_conflict_for_pair,
+    _third_spouse_cap_applies,
+    _withhold_impossible_parent_child_edges,
+    _withhold_post_crawl_spouse_generation_collisions,
+    _withhold_spouse_edge,
+)
+from .crawl_gating import (
+    _generation_gate_allows,
+    _hop_gate_allows,
+    _identity_gate_allows,
+    _seed_phase2_descendants,
+)
+from .crawl_identity import (
+    LEDGER_ADMIT,
+    LEDGER_REASON_CHRONOLOGICAL_GAP,
+    LEDGER_REASON_CONFLICT_UNRESOLVED,
+    LEDGER_REASON_DEFAULT,
+    LEDGER_REASON_VARIANT_PARENT_UNCORROBORATED,
+    LEDGER_WITHHOLD,
+    MAX_ALTERNATE_SURNAME_SUBJECTS_PER_PERSON,  # noqa: F401
+    _candidate_identity_birth_data,
+    _fact_carries_no_source_document,
+    _identity_suffix_for_recorded_spouse,
+    _log_candidate_ledger,
+    _person_identity_key,
+    _recorded_agreeing_spouse,
+    _resolve_candidate_endpoint_identity,
+    _resolve_named_person,
+    _variant_parent_uncorroborated_reason,
+    derive_alternate_surname_subjects,
+)
+from .crawl_register_rows import (
+    _complete_register_parent_pairs,
+    _document_child_parent_pair,
+    _document_parent_cell_names,
+    _row_stated_family_blocks,
+    _row_stated_family_members,
+    _stated_parent_pair_parts,
+    _subject_row_relative_anchor,
+)
 from .extraction import (
-    MarriageFact, ParentChildFact, extract_relatives, split_full_name,
+    MarriageFact,
+    ParentChildFact,  # noqa: F401
+    extract_relatives,
+    split_full_name,
 )
 from .graph import (
     MAX_DISTINCT_SPOUSES,
@@ -58,73 +132,6 @@ from .review_verdicts import VerdictStore, store_path_for_index
 from .search_order import TIER_ORDER, SearchQueue
 from .site import discover_form, fetch_document, search_all_categories
 from .tui import CrawlState, Phase
-from .crawl_register_rows import (
-    _stated_parent_pair_parts,
-    _document_child_parent_pair,
-    _complete_register_parent_pairs,
-    _subject_row_relative_anchor,
-    _row_stated_family_blocks,
-    _row_stated_family_members,
-    _document_parent_cell_names,
-)
-from .crawl_identity import (
-    LEDGER_ADMIT,
-    LEDGER_WITHHOLD,
-    LEDGER_REASON_DEFAULT,
-    LEDGER_REASON_CONFLICT_UNRESOLVED,
-    LEDGER_REASON_VARIANT_PARENT_UNCORROBORATED,
-    LEDGER_REASON_CHRONOLOGICAL_GAP,
-    _fact_carries_no_source_document,
-    _candidate_identity_birth_data,
-    _recorded_agreeing_spouse,
-    _identity_suffix_for_recorded_spouse,
-    _variant_parent_uncorroborated_reason,
-    _log_candidate_ledger,
-    _resolve_candidate_endpoint_identity,
-    _resolve_named_person,
-    _person_identity_key,
-    MAX_ALTERNATE_SURNAME_SUBJECTS_PER_PERSON,
-    derive_alternate_surname_subjects,
-)
-from .crawl_cell_resolution import (
-    MOTHER_WITHHOLD_GRANDMOTHER,
-    MOTHER_WITHHOLD_IMPOSSIBLE,
-    MOTHER_WITHHOLD_UNRECONCILED,
-    FATHER_WITHHOLD_SECOND_FAMILY,
-    SECOND_FAMILY_NOTE_TEMPLATE,
-    _mother_corroboration_key,
-    _corroborated_mother_cells,
-    _is_married_name_cell,
-    _register_mother_cell_resolution,
-    _states_distinct_second_family,
-    _is_only_member_of_stated_family,
-    _second_family_isolation_note,
-    _register_father_cell_generation_resolution,
-    _has_stale_father_generation_edge,
-    _withhold_stale_father_generation_edges,
-)
-from .crawl_edge_withholding import (
-    PARENT_SPOUSE_WITHHOLD_CONTRADICTED,
-    ATOMIC_ROW_WITHHOLD_MIXED_ROW,
-    _recorded_marriage_context,
-    _external_death_conflict_spouse,
-    _rekey_marriage_pair,
-    _ambiguous_parent_cell_contradiction,
-    _mixed_row_fact_attribution,
-    _register_parent_couple_violation,
-    _third_spouse_cap_applies,
-    _withhold_spouse_edge,
-    _spouse_generation_conflict_for_pair,
-    _note_spouse_generation_collision,
-    _withhold_post_crawl_spouse_generation_collisions,
-    _withhold_impossible_parent_child_edges,
-)
-from .crawl_gating import (
-    _hop_gate_allows,
-    _generation_gate_allows,
-    _identity_gate_allows,
-    _seed_phase2_descendants,
-)
 
 # The PersonFact fields that can carry provenance (R016) -- the same
 # vocabulary extraction.py's per-field evidence dict is keyed by.
@@ -3096,7 +3103,8 @@ def process_search_hit(
             )
             # M097/S01 (R188): the parent node carries the same reviewable
             # note (both endpoints stay, the edge is what is refused;
-            # INV-03), L4515's map carries the reason to the spouse loop.
+            # INV-03), and ``withheld_parent_spouse_pairs`` carries the
+            # reason to the spouse loop.
             if (
                 co_parent_person is not None
                 and parent_person.id != co_parent_person.id

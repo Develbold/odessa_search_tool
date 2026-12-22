@@ -139,8 +139,10 @@ where the guard for each one lives:
   subject. `crawl.py` keeps every fetched document's text in
   `document_texts` and re-reads it for each later subject who turns it up
   (free — no request, no delay, no budget slot).
-- **INV-02, name-only identity matching** (`normalization.py`,
-  `graph_identity.py`, `graph_identity_merge.py`). No edit distance, ever — merging two real people is worse
+- **INV-02, name-only identity matching** (`normalization.py`, `graph.py`,
+  `graph_identity.py`, `graph_identity_keys.py`, `graph_identity_merge.py`,
+  `crawl_identity.py`; `_IDENTITY_PATH_MODULES` in `tests/test_invariants.py`
+  is the full list the guard enforces). No edit distance, ever — merging two real people is worse
   than leaving duplicates for a human to merge in Gramps. Same-named
   people are split apart by birth data via
   `PersonGraph.resolve_identity_suffix`, not by guessing. The one merge
@@ -151,7 +153,8 @@ where the guard for each one lives:
   co-children, and no document records both — and it never compares names
   by similarity, distance or phonetic key.
 - **INV-03, a failed check rejects the edge, never the person**
-  (`sanity.py`, `graph_integrity.py`). Chronological (`sanity.py`) and structural
+  (`sanity.py`, `graph_integrity.py`, `crawl_edge_withholding.py`).
+  Chronological (`sanity.py`) and structural
   (`PersonGraph.check_structural_integrity`) checks both leave the person
   with a node and an explanatory note, and simply don't link or walk
   further from the rejected relationship.

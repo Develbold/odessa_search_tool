@@ -3,9 +3,31 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import replace
-from typing import Iterable
+from typing import TYPE_CHECKING
 
+from .graph_identity_keys import _shipped_variant_table
+from .graph_records import (
+    IDENTITY_EVIDENCE_EXACT,
+    IDENTITY_EVIDENCE_FRAGMENT,
+    IDENTITY_EVIDENCE_UNION,
+    MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS,
+    MAX_PARENTS_PER_CHILD,
+    FamilyConsistencyChange,
+    _symmetric_endpoint_order,
+)
+from .graph_records import logger as _graph_logger
+from .graph_vital_agreement import (
+    _CROSS_YEAR_MERGE_NOTE,
+    _VITAL_FIELD_LABELS,
+    MAX_CROSS_YEAR_DAY_MONTH_DELTA,
+    _date_components_agree,
+    _date_less_died_vs_dated_death,
+    _distinct_dated_death_events,
+    _extract_year,
+    _spouse_years_conflict,
+)
 from .models import STATEMENT_FIELDS, Person, Relationship
 from .normalization import (
     VariantTable,
@@ -14,30 +36,41 @@ from .normalization import (
     person_identity_key,
 )
 from .sanity import MIN_MARRIAGE_AGE_YEARS, MIN_PARENT_CHILD_GAP_YEARS, parse_date
-from .graph_identity_keys import _shipped_variant_table
-from .graph_vital_agreement import (
-    MAX_CROSS_YEAR_DAY_MONTH_DELTA,
-    _CROSS_YEAR_MERGE_NOTE,
-    _VITAL_FIELD_LABELS,
-    _extract_year,
-    _distinct_dated_death_events,
-    _date_less_died_vs_dated_death,
-    _date_components_agree,
-    _spouse_years_conflict,
-)
-from .graph_records import (
-    MAX_PARENTS_PER_CHILD,
-    IDENTITY_EVIDENCE_EXACT,
-    IDENTITY_EVIDENCE_FRAGMENT,
-    IDENTITY_EVIDENCE_UNION,
-    MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS,
-    FamilyConsistencyChange,
-    _symmetric_endpoint_order,
-)
+
+if TYPE_CHECKING:
+    import networkx as nx
+
+    from .graph_records import DeferredParentChildClaim
+    from .models import FactSource
 
 
 class IdentityMergeMixin:
-    """Merging duplicate identities after the crawl (INV-02), including the cross-document family-row merge."""
+    # Annotation-only declarations of the state ``PersonGraph.__init__``
+    # creates: this mixin reads them off ``self``, and nothing here binds a
+    # value (no runtime effect). Keep the types in step with ``graph.py``.
+    _date_tallies: dict[str, dict[str, dict[str, set[str]]]]
+    _deferred_parent_child_claims: list[DeferredParentChildClaim]
+    _family_children: dict[str, list[str]]
+    _family_edge_counts: dict[str, int]
+    _family_index_version: int | None
+    _family_parents: dict[str, list[str]]
+    _family_spouses: dict[str, list[str]]
+    _generation: dict[str, int]
+    _identity_anchor_index: dict[str, str]
+    _identity_index: dict[tuple[str, str, str | None], str]
+    _identity_version: int
+    _marriage_provenance: dict[frozenset[str], dict[str, FactSource]]
+    _marriage_version: int
+    _marriage_years_by_person: dict[str, list[int | None]]
+    _marriage_years_version: int | None
+    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
+    _parent_child_graph: nx.DiGraph
+    _people: dict[str, Person]
+    _phase2_descendants: set[str]
+    _topology_version: int
+    _withheld_parent_child_pairs: set[tuple[str, str]]
+    direct_ancestors: set[str]
+    g: nx.MultiDiGraph
 
     def _identity_key_groups(
         self, variant_table: VariantTable,
@@ -1389,7 +1422,8 @@ class IdentityMergeMixin:
 
         The post-crawl register parent-pair completion runs AFTER
         ``reconcile_family_consistency`` (adding an edge during the walk would
-        change lineage, see ``crawl._complete_register_parent_pairs``), so a
+        change lineage, see
+        ``crawl_register_rows._complete_register_parent_pairs``), so a
         death-register identity that stated the father cell alone is only
         evidence-equal to its birth identity once the completion has recorded
         the family's own mother. This entry point collapses exactly those
@@ -1402,7 +1436,7 @@ class IdentityMergeMixin:
         if not ids:
             return changes
         self._merge_duplicate_identities(
-            variant_table, changes, logger or logging.getLogger(__name__),
+            variant_table, changes, logger or _graph_logger,
             residual_same_statement_merge=residual_same_statement_merge,
             day_level_birth_tolerance=day_level_birth_tolerance,
             same_content_duplicate_merge=same_content_duplicate_merge,

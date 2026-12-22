@@ -6,6 +6,9 @@ import logging
 from dataclasses import dataclass
 from typing import Literal
 
+from .graph_identity_keys import (
+    _mint_name_statements,
+)
 from .models import (
     Evidence,
     Person,
@@ -13,10 +16,6 @@ from .models import (
     Relationship,
 )
 from .sanity import MAX_MOTHER_CHILD_GAP_YEARS
-from .graph_identity_keys import (
-    _mint_name_statements,
-)
-
 
 Lineage = Literal["self", "ancestor", "descendant", "collateral", "unconnected"]
 

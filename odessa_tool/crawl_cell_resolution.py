@@ -5,19 +5,18 @@ from __future__ import annotations
 import logging
 
 from . import sanity
+from .crawl_edge_withholding import (
+    _ambiguous_parent_cell_contradiction,
+)
+from .crawl_identity import (
+    _canonical_name_key,
+    _person_identity_key,
+    _resolve_named_person,
+)
 from .extraction import split_full_name
 from .graph import PersonGraph
 from .models import Person
 from .normalization import VariantTable, person_identity_key
-from .crawl_identity import (
-    _resolve_named_person,
-    _canonical_name_key,
-    _person_identity_key,
-)
-from .crawl_edge_withholding import (
-    _ambiguous_parent_cell_contradiction,
-)
-
 
 # Couple-first register mother-cell vocabulary (M050/S04 T04). A register
 # father cell states his child's mother independently on every row, so the
@@ -683,7 +682,8 @@ def _has_stale_father_generation_edge(
 
     This is the pure-read predicate behind both the repair itself
     (``_withhold_stale_father_generation_edges``) and the primary-site guard
-    above: a generation-correcting row that is actually correcting an earlier
+    in ``crawl.process_search_hit``: a generation-correcting row that is
+    actually correcting an earlier
     wrong-generation attachment must keep its child on that existing
     identity, while one that merely has several same-named candidates (no
     stale edge to repair) can hand the statement pair to the primary site.

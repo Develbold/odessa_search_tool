@@ -10,7 +10,6 @@ from .graph import PersonGraph, _describe_conflict
 from .models import Person, RelationCandidate
 from .normalization import VariantTable, normalize_place, person_identity_key
 
-
 # Candidate-ledger vocabulary (M050/S03). The ledger is a DEBUG-only
 # structured diagnostic for the identity decision at the crawl's
 # candidate -> endpoint seam: person IDs, pattern/relation names and a

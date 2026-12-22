@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
+from .graph_records import FamilyConsistencyChange
+from .graph_vital_agreement import _contested_death_could_spare_child, _extract_year
 from .models import Person
 from .normalization import VariantTable
 from .sanity import (
@@ -16,12 +19,28 @@ from .sanity import (
     check_parent_child,
     parse_date,
 )
-from .graph_vital_agreement import _extract_year, _contested_death_could_spare_child
-from .graph_records import FamilyConsistencyChange
+
+if TYPE_CHECKING:
+    import networkx as nx
+
+    from .graph_records import DeferredParentChildClaim
+    from .models import FactSource
 
 
 class ChronologyMixin:
-    """Chronology repairs: retracting facts that contradict the family's dates and relocating death-before-family edges."""
+    # Annotation-only declarations of the state ``PersonGraph.__init__``
+    # creates: this mixin reads them off ``self``, and nothing here binds a
+    # value (no runtime effect). Keep the types in step with ``graph.py``.
+    _deferred_parent_child_claims: list[DeferredParentChildClaim]
+    _generation: dict[str, int]
+    _identity_version: int
+    _marriage_provenance: dict[frozenset[str], dict[str, FactSource]]
+    _marriage_version: int
+    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
+    _people: dict[str, Person]
+    _topology_version: int
+    g: nx.MultiDiGraph
+    impossible_fact_withholding: bool
 
     def _move_stranded_marriage(
         self, old_id: str, partner_id: str, new_id: str,

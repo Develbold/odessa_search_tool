@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from .graph_identity_keys import _same_identity_name, _shipped_variant_table
 from .models import FamilyGroup
-from .graph_identity_keys import _shipped_variant_table, _same_identity_name
+
+if TYPE_CHECKING:
+    from .models import FactSource, Person
 
 
 class FamilyViewMixin:
-    """Family-group and neighbour views over the person graph."""
+    # Annotation-only declarations of the state ``PersonGraph.__init__``
+    # creates: this mixin reads them off ``self``, and nothing here binds a
+    # value (no runtime effect). Keep the types in step with ``graph.py``.
+    _marriage_provenance: dict[frozenset[str], dict[str, FactSource]]
+    _marriages: dict[frozenset[str], tuple[str | None, str | None]]
+    _people: dict[str, Person]
+    cross_row_family_guard: bool
 
     def _family_parent_groups(
         self,

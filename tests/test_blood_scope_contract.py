@@ -1,7 +1,8 @@
 """Offline tracer for the blood-scoped traversal eligibility contract (M093/S01).
 
 This file reads only tracked artefacts: the design contract under
-``docs/blood_scope_design_contract/`` and ``odessa_tool/graph.py``. It never
+``docs/blood_scope_design_contract/`` and every module that defines part of
+``PersonGraph`` (see ``person_graph_source``). It never
 reads ``.gsd/`` or ``.planning/``. Its job is to prove the contract readable
 end-to-end: the SPEC's fixed section tree, the pinned vocabularies, the
 fixed-order scope-artefact keys, the failure-mode/obligation cross-reference,
@@ -198,7 +199,8 @@ def test_every_failure_mode_test_is_also_a_named_phase_two_obligation() -> None:
 
 
 def _mutation_sites(graph_source: str) -> tuple[dict[str, dict[str, int]], set[str]]:
-    """Map counter -> method -> increment count, re-derived from graph.py."""
+    """Map counter -> method -> increment count, re-derived from the
+    ``PersonGraph`` source the caller passes in."""
     sites: dict[str, dict[str, int]] = {"identity": {}, "topology": {}}
     current_method: str | None = None
     for line in graph_source.splitlines():
