@@ -57,7 +57,11 @@ def _discover_local_variants_path() -> Path | None:
 PLACEHOLDER_NAME_TOKENS = frozenset({"no entry", "unknown", "n/a", "none", "?"})
 
 #: A BLANK name cell: a run of fill characters where a name belonged (two or
-#: more, so a lone hyphen inside text is unaffected).
+#: more, so a lone hyphen inside text is unaffected). A Koblenz family sheet
+#: blanks the unknown part of a name this way (``mother:    ___   Elisabeth``).
+#: Read as a surname the run normalizes to "" yet still counts as a stated
+#: surname, which is how ``Elisabeth /___/`` was exported (docs/open_tasks.md
+#: section 86 item 2).
 _BLANK_NAME_CELL_RE = re.compile(r"^(?:_{2,}|[-\u2013\u2014]{2,})$")
 
 
@@ -72,8 +76,7 @@ def is_placeholder_name_cell(cell: str | None) -> bool:
     both the family-sheet parser (``extraction``) and the register parser
     (``registers``) must refuse the identical vocabulary, and they import
     each other only at function scope. Keeping one definition here is what
-    stops them drifting: the register parser accepted ``?`` as a name for
-    as long as they each owned a copy (docs/open_tasks.md section 120).
+    stops them drifting.
     """
     if cell is None:
         return False

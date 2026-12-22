@@ -218,10 +218,8 @@ class GateResult:
     # report.
     incorrects: list = field(default_factory=list)
     recall_details: list = field(default_factory=list)
-    # Stable-key ambiguity (section 120): export facts that share one verdict
-    # stable key, so the verdict resolved through that key names more than one
-    # fact and which one wins is export-order dependent. Reported, never acted
-    # on -- see ``census_stable_key_ambiguity``.
+    # Facts sharing one verdict stable key; reported, never acted on -- see
+    # ``census_stable_key_ambiguity``.
     ambiguous_keys: int = 0
     ambiguous_facts: int = 0
     # Name-free ambiguity records: {"kind", "field", "facts"}. Never a name, a
@@ -379,23 +377,20 @@ def _classify_recall(orig_export, fresh: ExportFacts, rec: dict) -> tuple[str, s
     return "failed", "unknown-recall-kind"
 
 
-def census_stable_key_ambiguity(export) -> tuple[dict, dict]:
+def census_stable_key_ambiguity(export: ReviewExport) -> tuple[dict, dict]:
     """Build the ``stable_key -> fact`` map and census where it is ambiguous.
 
     ``review_verdicts.stable_key_for_fact`` keys a fact on its owner's
     display name (for a relationship, the sorted name pair) plus the field
     and value.  It carries no birth data, no stable person id and no
-    parentage, so two facts about two *different* same-named pairs compute
-    the same key -- the graph splits such people deliberately (INV-02 keeps
-    them apart on parent columns), and the key cannot tell them apart.
+    parentage, so facts about two *different* same-named pairs -- which the
+    pair-aware identity split keeps apart -- compute the same key.
 
-    The map keeps **last-write-wins**, exactly as before, because refusing to
-    resolve a colliding key would turn facts the gate currently finds into
-    ``correct_lost`` and red the floor gate on an ambiguity nobody has been
-    shown yet.  What changes is only that the ambiguity is now counted and
-    reported, so a ``incorrect_reported`` movement can be checked against it
-    (docs/open_tasks.md section 120; section 118.3's "five facts share one
-    stable key" is this shape).
+    The map stays last-write-wins: refusing to resolve a colliding key would
+    turn facts the gate finds into ``correct_lost`` and red the floor gate.
+    The ambiguity is counted so an ``incorrect_reported`` movement can be
+    checked against it (docs/open_tasks.md section 120.3; section 118.3's
+    "five facts share one stable key" is this shape).
 
     Returns ``(by_stable_key, census)`` where census is counts-only::
 
@@ -405,7 +400,7 @@ def census_stable_key_ambiguity(export) -> tuple[dict, dict]:
     key, sorted for deterministic output.  Never a name, a value or the key
     itself -- the key embeds the owners' display names (INV-05).
     """
-    grouped: dict[str, list] = {}
+    grouped: dict[str, list[object]] = {}
     for fact in export.facts_by_id.values():
         key = stable_key_for_fact(fact)
         if key:
@@ -420,7 +415,12 @@ def census_stable_key_ambiguity(export) -> tuple[dict, dict]:
         head = facts[0]
         entry = _attr_or_key(head, "entry") or {}
         kind = _attr_or_key(head, "kind")
-        field_name = entry.get("field") or entry.get("type") or ""
+        # Label the key by the field it was built from: a warning's key uses
+        # the literal "warning", since its entry carries only ``text``.
+        if kind == "warning":
+            field_name = "warning"
+        else:
+            field_name = entry.get("field") or entry.get("type") or ""
         details.append({
             "kind": kind if isinstance(kind, str) else "",
             "field": field_name if isinstance(field_name, str) else "",

@@ -677,9 +677,8 @@ def _father_cell_is_name(cell: str) -> bool:
     """R010's name-shape check for a register Father cell.
 
     A cell is not a name when it holds a placeholder the transcriber wrote
-    for an unknown parent ("?", "no entry", a ``___`` fill run -- the
-    vocabulary ``normalization.is_placeholder_name_cell`` owns, shared with
-    the family-sheet parser so the two cannot drift), when it contains a
+    for an unknown parent ("?", "no entry", a ``___`` fill run; see
+    ``normalization.is_placeholder_name_cell``), when it contains a
     digit (a bare 4-digit birth year, or a transcription artefact such as
     "1848?" -- either way the cell cannot name a person), or when it is a
     single word carrying a dot ("Kbl.", "N.R." -- a place or comment
@@ -701,6 +700,13 @@ def _father_cell_is_name(cell: str) -> bool:
         return False
     words = cell.split()
     return not (len(words) == 1 and "." in words[0])
+
+
+def _name_part_is_placeholder(given: str, surname: str) -> bool:
+    """True when either part of a parent name is a placeholder ("? Sauer",
+    "Sauer, ?"). The family sheet's ``full_name`` refuses such a row, so the
+    register refuses it too rather than minting a person named ``?``."""
+    return is_placeholder_name_cell(given) or is_placeholder_name_cell(surname)
 
 
 def _cut(row: str, cuts: list[int]) -> list[str]:
@@ -830,8 +836,8 @@ class _Row:
         emitted.
 
         R010: cells that fail the name-shape check (``_father_cell_is_name``
-        -- a digit-bearing transcription artefact or a dotted place
-        abbreviation is not a name) return None so no fabricated PersonFact
+        -- a placeholder, a digit-bearing transcription artefact or a dotted
+        place abbreviation is not a name) return None so no fabricated PersonFact
         is emitted. INV-03 still holds: the child's own PersonFact is
         emitted by the caller regardless. A two-word cell that merely fails
         the surname rule is name-shaped but ambiguous -- withheld, but NOT
@@ -857,10 +863,14 @@ class _Row:
             stated_given = re.sub(r"\s+", " ", comma_form.group(2).strip())
             if not stated_surname or not stated_given or "," in stated_given:
                 return None
+            if _name_part_is_placeholder(stated_given, stated_surname):
+                return None
             if normalize_name(stated_surname) == normalize_name(self.surname):
                 return f"{stated_given} {stated_surname}"
             return None
         if len(words) == 2 and normalize_name(words[1]) == normalize_name(self.surname):
+            if _name_part_is_placeholder(words[0], words[1]):
+                return None
             return self.father
         return None
 
@@ -868,17 +878,19 @@ class _Row:
         """The mother cell states her maiden surname outright
         ("Mueller, Christiana"), so nothing has to be inferred.
 
-        A placeholder cell names nobody. The comma rule below already
-        refuses the bare tokens (none carries a comma), so this guard is
-        belt-and-braces against a future layout whose placeholder does --
-        the register and family-sheet parsers drifting apart on exactly
-        this vocabulary is what section 120 records."""
+        A placeholder cell names nobody, and so does a cell whose given or
+        surname part is one ("Mueller, ?"). The whole-cell check is
+        redundant with the comma rule for today's tokens; it is kept so the
+        two parsers share one vocabulary."""
         if is_placeholder_name_cell(self.mother):
             return None
         m = re.match(r"^([^,]+),\s*(.+)$", self.mother.strip())
         if not m:
             return None
-        return f"{m.group(2).strip()} {m.group(1).strip()}"
+        surname, given = m.group(1).strip(), m.group(2).strip()
+        if _name_part_is_placeholder(given, surname):
+            return None
+        return f"{given} {surname}"
 
 
 @lru_cache(maxsize=1024)
@@ -1638,8 +1650,14 @@ class _RegPRow:
         recovered in "Given Surname" order at parse time. Nothing is
         inferred -- the Parents cell states her surname outright.
 
-        A placeholder side of the Parents cell names nobody."""
+        A placeholder side of the Parents cell names nobody, and so does a
+        side whose given or surname part is one ("? Sauer")."""
         if is_placeholder_name_cell(self.mother):
+            return None
+        words = self.mother.split()
+        if len(words) >= 2 and _name_part_is_placeholder(
+            " ".join(words[:-1]), words[-1],
+        ):
             return None
         return self.mother or None
 
@@ -2896,11 +2914,11 @@ def register_candidates(
         # reading cannot leak into another's.
         father = row.father_name()
         if row.father.strip() and not _father_cell_is_name(row.father):
-            # R010: the cell held content but is not a name at all (digit
-            # artefact, dotted abbreviation). A two-word cell withheld by
-            # the surname rule is name-shaped and is deliberately NOT
-            # counted here -- that refusal is ambiguity, not non-name
-            # content, and the INFO line below must say which it saw.
+            # R010: the cell held content but is not a name at all (a
+            # placeholder, digit artefact, dotted abbreviation). A two-word
+            # cell withheld by the surname rule, or by a placeholder name
+            # part, is name-shaped and is deliberately NOT counted here --
+            # the INFO line below must say which refusal it saw.
             non_name_father_count += 1
         for parent_name, sex, inferred in (
             (father, "M", True), (row.mother_name(), "F", False),

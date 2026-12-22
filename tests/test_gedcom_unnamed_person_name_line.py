@@ -3,14 +3,13 @@
 A death register row can record a child who existed and was never named --
 a stillbirth, or a death within hours -- by writing a placeholder in the
 child's OWN name column. That is the opposite of a placeholder in a parent
-column (section 120.1, where minting a person fabricates one from absent
-data): here the person is real, so the node is right and INV-03 says keep
-it. What was wrong is only the rendering -- the export wrote the placeholder
-as the given name, producing ``? /Surname/``.
+column (``tests/test_register_placeholder_parent_cells.py``, where minting a
+person fabricates one from absent data): here the person is real, so the
+node is right and INV-03 says keep it. Only the rendering changes: the
+placeholder must not be written as the given name, ``? /Surname/``.
 
 GEDCOM's own form for an unnamed person is the surname alone, which
-``write_gedcom`` already emits when the given part is absent; a placeholder
-was merely truthy. Presentation only (section 120.2):
+``write_gedcom`` emits when the given part is absent. Presentation only:
 
 - ``Person.display_name`` is deliberately NOT changed. The verdict stable
   key is built from display names, so changing it would silently invalidate
@@ -69,6 +68,15 @@ class TestUnnamedPerson:
             lines = _name_lines(_export(g, tmp_path / str(i)))
             assert lines == ["1 NAME /Ahornbeck/"], f"{given!r} rendered as {lines}"
 
+    def test_a_placeholder_given_and_no_surname_is_an_empty_name(self, tmp_path):
+        """With no surname to fall back on the NAME value is the bare ``//``
+        -- no stray space where the given part would have been."""
+        g = PersonGraph()
+        g.get_or_create_person("?", "", VARIANTS, 0)
+        raw = _export(g, tmp_path).read_text(encoding="utf-8").splitlines()
+        assert "1 NAME //" in raw
+        assert "1 NAME  //" not in raw
+
     def test_a_real_given_name_is_untouched(self, tmp_path):
         g = PersonGraph()
         g.get_or_create_person("Georg", "Ahornbeck", VARIANTS, 0)
@@ -82,7 +90,7 @@ class TestUnnamedPerson:
         assert text.count("0 @I1@ INDI") == 1
 
     def test_display_name_is_deliberately_unchanged(self):
-        """Changing it would invalidate every stored verdict (119.3)."""
+        """Changing it would invalidate every stored verdict (120.3)."""
         g = PersonGraph()
         person = g.get_or_create_person("?", "Ahornbeck", VARIANTS, 0)
         assert person.display_name() == "? Ahornbeck"

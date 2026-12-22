@@ -478,12 +478,9 @@ class PersonGraph(
         renumbers ``P<n>`` still resolves the same person") is therefore not
         satisfiable from content alone for that population.
 
-        Fixing it is not available cheaply: comparing names is forbidden
-        (INV-02), and adding parentage to the payload would both change on
-        later discovery and invalidate every binding already minted against
-        the current ``_IDENTITY_PAYLOAD_VERSION``. So the collision is
-        measured and reported, and a consumer that needs per-person identity
-        reads ``P<n>`` within a run (docs/open_tasks.md section 120).
+        Not fixable from content without a payload migration or name
+        comparison (INV-02); see docs/open_tasks.md section 120.4. A consumer
+        needing exact identity uses ``P<n>`` within a run.
 
         Counts only -- never an id, a name or a value (INV-05)::
 

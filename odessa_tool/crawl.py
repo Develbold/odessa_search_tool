@@ -4806,21 +4806,14 @@ def write_scope_summary(counts: dict, path: Path) -> dict:
     )
 
 
-def write_identity_summary(counts: dict, path: Path) -> dict:
-    """Persist how unique this export's ``stable_id`` column actually is.
+def write_identity_summary(counts: dict[str, int], path: Path) -> dict[str, int]:
+    """Persist :meth:`PersonGraph.stable_id_collision_counts` in its pinned
+    key order.
 
-    The five keys of :meth:`PersonGraph.stable_id_collision_counts`, in that
-    pinned order.  The stable id is derived from the name key plus
-    birth/death data, so identities the graph keeps apart on *parentage* are
-    content-identical and collide; a consumer binding across runs needs to
-    know how much of the column is ambiguous rather than assuming it is a
-    key (docs/open_tasks.md section 120).
-
-    Counts only -- never an id, a name, a place or a value (INV-05), so it is
-    safe to leave on for every run.  Same terminal writer contract as
-    :func:`write_run_summary`: fixed key order, deterministic bytes on an
-    unchanged run, parent directory created when absent, and the payload
-    returned so the caller can log it without re-reading.
+    The counts cover the whole graph, i.e. the full ``.ged`` and CSV export;
+    a filtered GEDCOM (``only_person_ids``) is a subset and may collide less.
+    Counts only (INV-05). Same terminal writer contract as
+    :func:`write_run_summary`.
     """
     return _write_counts_json(
         {
@@ -6275,9 +6268,6 @@ def run_crawl(
             identity_summary["largest_collision"],
         )
         if identity_summary["colliding_stable_ids"]:
-            # The export's stable_id column is not a key in this run: say so
-            # once, loudly, so a consumer binding across runs does not treat
-            # it as one (section 120).
             logger.warning(
                 "The stable_id column is not unique in this export: %d id(s) "
                 "are shared by %d people (largest group %d). Identities the "

@@ -2,11 +2,11 @@
 
 The corpus writes an unknown parent cell as a placeholder token -- ``?`` is
 the common one, with ``no entry`` / ``unknown`` / ``none`` / ``n/a`` and
-fill runs (``___``) also in use. The family-sheet parser has always refused
-these (``extraction._is_placeholder``); the register parser accepted them as
-name-shaped and minted a person per occurrence, so an unknown father column
-became an exported person whose given name is ``?`` under the child's
-surname.
+fill runs (``___``) also in use. The family-sheet parser refuses these
+(``extraction._is_placeholder``); the register parser must refuse the same
+set rather than mint a person per occurrence -- an unknown father column
+would otherwise become an exported person whose given name is ``?`` under
+the child's surname.
 
 Same refusal class as the existing non-name father cells (a 4-digit year, a
 dotted place abbreviation) in ``tests/test_registers_refusals.py``, and
@@ -20,11 +20,14 @@ real cell it replaces so the column cuts are unchanged.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from odessa_tool.extraction import _is_placeholder
 from odessa_tool.registers import (
     _father_cell_is_name,
+    _parse_reg_p_parents,
     _parse_reg_p_rows,
     _parse_rows,
     register_candidates,
@@ -164,6 +167,36 @@ class TestRegPPlaceholderParents:
             assert not _is_placeholder(name.split()[0]), (
                 f"a placeholder cell was emitted as a person: {name!r}"
             )
+
+
+class TestPlaceholderNamePart:
+    """A placeholder in only the given or the surname part of a parent name
+    names nobody either -- the family sheet's ``full_name`` refuses a row
+    when either part is a placeholder, and the register follows it."""
+
+    def _fm_row(self, **cells):
+        return replace(_parse_rows(PLACEHOLDER_FATHER_DOC)[3], **cells)
+
+    def _reg_p_row(self, **cells):
+        return replace(_parse_reg_p_rows(PLACEHOLDER_REG_P_DOC)[3], **cells)
+
+    @pytest.mark.parametrize("cell", ["Silberaue, ?", "?, Katharina", "Silberaue, no entry"])
+    def test_reg_fm_mother_with_a_placeholder_part(self, cell):
+        assert self._fm_row(mother=cell).mother_name() is None
+
+    @pytest.mark.parametrize("cell", ["Ahornbeck, ?", "? Ahornbeck"])
+    def test_reg_fm_father_with_a_placeholder_given_part(self, cell):
+        assert self._fm_row(father=cell).father_name() is None
+
+    @pytest.mark.parametrize("cell", ["Otto/? Sauer", "Vogt, Otto, Sauer, ?"])
+    def test_reg_p_mother_with_a_placeholder_given_part(self, cell):
+        _father, mother = _parse_reg_p_parents(cell)
+        assert self._reg_p_row(mother=mother).mother_name() is None
+
+    def test_real_parts_still_name_somebody(self):
+        assert self._fm_row(mother="Silberaue, Katharina").mother_name() == "Katharina Silberaue"
+        assert self._fm_row(father="Ahornbeck, Adam").father_name() == "Adam Ahornbeck"
+        assert self._reg_p_row(mother="Eva Sauer").mother_name() == "Eva Sauer"
 
 
 _RESULT_FACT_FIELDS = (

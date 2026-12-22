@@ -668,13 +668,10 @@ def write_gedcom(
         xref = indi_xref[person.id]
         lines.append(f"0 {xref} INDI")
         # D-10: emit the appropriate GEDCOM name form based on which parts are present.
-        # A placeholder given name states that the person was never named --
-        # a stillbirth row writes the child's own name column that way -- so
-        # the given part is absent for rendering and the surname-only form
-        # below is the right GEDCOM shape. Presentation only (section 120.2):
-        # the person keeps their node and every fact (INV-03), and
-        # ``display_name`` is deliberately left alone because the verdict
-        # stable key is built from it (section 120.3).
+        # A placeholder given name means "never named" (e.g. a stillbirth),
+        # so render the surname-only form. Rendering only: ``display_name``
+        # keeps the placeholder because the verdict stable key is built from
+        # it (docs/open_tasks.md section 120.3).
         g_esc = (
             "" if is_placeholder_name_cell(person.primary_given)
             else _escape(person.primary_given)
@@ -684,8 +681,10 @@ def write_gedcom(
             name_val = f"{g_esc} /{s_esc}/"
         elif s_esc:
             name_val = f"/{s_esc}/"
-        else:
+        elif g_esc:
             name_val = f"{g_esc} //"
+        else:
+            name_val = "//"
         _add_text(lines, 1, "NAME", name_val)
         # Additive custom tag (D150): GEDCOM importers ignore unknown
         # _-prefixed attributes, while a cross-crawl tool can bind this

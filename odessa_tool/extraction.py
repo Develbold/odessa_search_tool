@@ -3116,33 +3116,14 @@ def ul_zone_text(zone: str) -> str:
 
 _MAX_NAME_WORDS = 5
 _MAX_NAME_LEN = 60
-#: The placeholder vocabulary, owned by ``normalization`` so the register
-#: parser refuses the identical set (see ``is_placeholder_name_cell``). Kept
-#: under this name because the module's comments and tests refer to it.
+#: Alias of ``normalization.PLACEHOLDER_NAME_TOKENS``: this module's comments
+#: and the report scripts name it.
 _NOT_A_NAME = PLACEHOLDER_NAME_TOKENS
-# A BLANK name cell: the transcriber left a run of fill characters where a
-# name belonged. A Koblenz family sheet writes the unknown part of a name
-# exactly this way -- ``mother:    ___             Elisabeth`` -- with the
-# usable given name in the next column and the surname slot blanked out.
-# The run is a blank, never a name: read as a surname it normalizes to the
-# empty string (so the name is non-matchable) while still counting as a
-# *stated* surname everywhere a whole cell is compared, which is how the
-# placeholder became an exported ``Elisabeth /___/`` and how several rows
-# that state no name at all each minted their own node (docs/open_tasks.md
-# section 86 item 2 -- the patriarch's father exported as the mother's
-# placeholder because the placeholder's own node took the parent slot).
-# Two or more fill characters, so a lone hyphen inside text is unaffected:
-# a cell is compared whole, so this never inspects part of a name.
-_BLANK_NAME_CELL_RE = re.compile(r"^(?:_{2,}|[-\u2013\u2014]{2,})$")
 
 
 def _is_placeholder(cell: str) -> bool:
-    """True when a name cell holds no name: a ``_NOT_A_NAME`` placeholder
-    (checked case-insensitively after stripping) or a blank fill run such as
-    ``___`` / ``____`` (D-14: a cell shape, never a guess about the name).
-
-    Delegates to ``normalization.is_placeholder_name_cell`` so the register
-    parser applies the identical rule to its parent columns."""
+    """True when a name cell holds no name; see
+    ``normalization.is_placeholder_name_cell``."""
     return is_placeholder_name_cell(cell)
 
 

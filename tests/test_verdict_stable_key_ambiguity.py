@@ -22,9 +22,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from scripts import verdict_ground_truth_gate as gate
-
 from odessa_tool.review_verdicts import stable_key_for_fact
+from scripts import verdict_ground_truth_gate as gate
 
 
 def _fact(fact_id, kind, owner_name, field, value, owner_b=None):
@@ -111,6 +110,19 @@ class TestAmbiguityCensus:
         by_key, _census = gate.census_stable_key_ambiguity(_export([first, second]))
         key = stable_key_for_fact(first)
         assert by_key[key] is second, "last write must still win"
+
+    def test_a_warning_collision_is_labelled_with_the_keys_field(self):
+        """A warning entry carries ``text``, not ``field``; the key uses the
+        literal field ``warning``, and so must the census label."""
+        warnings = [
+            SimpleNamespace(
+                fact_id=f"w{i}", kind="warning",
+                entry={"text": "same warning"}, owner={"name": "Georg Quellenfeld"},
+            )
+            for i in range(2)
+        ]
+        _by_key, census = gate.census_stable_key_ambiguity(_export(warnings))
+        assert census["details"] == [{"kind": "warning", "field": "warning", "facts": 2}]
 
     def test_three_facts_on_one_key_are_all_counted(self):
         export = _export([
