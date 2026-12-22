@@ -12,7 +12,7 @@ edge is judged against another. This battery pins the *census* that makes
 that visible; it deliberately does NOT change which fact wins, because
 refusing to resolve a colliding key would turn found facts into
 ``correct_lost`` and red the floor gate on an ambiguity the operator has not
-been shown yet (docs/open_tasks.md section 119).
+been shown yet (docs/open_tasks.md section 120).
 
 INV-05: the census carries counts, fact kinds and field names only -- never
 a name, a value or the key itself, because the key embeds the display names.

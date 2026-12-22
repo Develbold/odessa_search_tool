@@ -4557,7 +4557,7 @@ RUN_SUMMARY_SUFFIX = "_run_summary.json"
 SCOPE_SUMMARY_SUFFIX = "_scope_summary.json"
 
 #: The identity artefact: how far the export's ``stable_id`` column is from
-#: being unique (section 119). A third counts-only document rather than new
+#: being unique (section 120). A third counts-only document rather than new
 #: keys on the run summary, whose payload is pinned and must not grow.
 IDENTITY_SUMMARY_SUFFIX = "_identity_summary.json"
 # M093/S02 (SCOPE-03): the source-note prefix the byproduct recording pass
@@ -4814,7 +4814,7 @@ def write_identity_summary(counts: dict, path: Path) -> dict:
     birth/death data, so identities the graph keeps apart on *parentage* are
     content-identical and collide; a consumer binding across runs needs to
     know how much of the column is ambiguous rather than assuming it is a
-    key (docs/open_tasks.md section 119).
+    key (docs/open_tasks.md section 120).
 
     Counts only -- never an id, a name, a place or a value (INV-05), so it is
     safe to leave on for every run.  Same terminal writer contract as
@@ -6277,7 +6277,7 @@ def run_crawl(
         if identity_summary["colliding_stable_ids"]:
             # The export's stable_id column is not a key in this run: say so
             # once, loudly, so a consumer binding across runs does not treat
-            # it as one (section 119).
+            # it as one (section 120).
             logger.warning(
                 "The stable_id column is not unique in this export: %d id(s) "
                 "are shared by %d people (largest group %d). Identities the "

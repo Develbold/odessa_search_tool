@@ -872,7 +872,7 @@ class _Row:
         refuses the bare tokens (none carries a comma), so this guard is
         belt-and-braces against a future layout whose placeholder does --
         the register and family-sheet parsers drifting apart on exactly
-        this vocabulary is what section 119 records."""
+        this vocabulary is what section 120 records."""
         if is_placeholder_name_cell(self.mother):
             return None
         m = re.match(r"^([^,]+),\s*(.+)$", self.mother.strip())

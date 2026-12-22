@@ -6,7 +6,7 @@ on *parentage* (the pair-aware parent-conflict split) are content-identical
 by construction, so they collide. INV-02 forbids fixing that by comparing
 names, and changing the id payload would invalidate every cross-crawl
 binding it exists to provide, so the export reports the collision instead of
-pretending it cannot happen (docs/open_tasks.md section 119).
+pretending it cannot happen (docs/open_tasks.md section 120).
 
 INV-05: the census is counts only -- never an id, a name or a value.
 """

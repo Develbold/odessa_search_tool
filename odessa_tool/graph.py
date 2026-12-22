@@ -483,7 +483,7 @@ class PersonGraph(
         later discovery and invalidate every binding already minted against
         the current ``_IDENTITY_PAYLOAD_VERSION``. So the collision is
         measured and reported, and a consumer that needs per-person identity
-        reads ``P<n>`` within a run (docs/open_tasks.md section 119).
+        reads ``P<n>`` within a run (docs/open_tasks.md section 120).
 
         Counts only -- never an id, a name or a value (INV-05)::
 

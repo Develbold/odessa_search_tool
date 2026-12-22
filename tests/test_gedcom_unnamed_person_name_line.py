@@ -3,18 +3,18 @@
 A death register row can record a child who existed and was never named --
 a stillbirth, or a death within hours -- by writing a placeholder in the
 child's OWN name column. That is the opposite of a placeholder in a parent
-column (section 119.1, where minting a person fabricates one from absent
+column (section 120.1, where minting a person fabricates one from absent
 data): here the person is real, so the node is right and INV-03 says keep
 it. What was wrong is only the rendering -- the export wrote the placeholder
 as the given name, producing ``? /Surname/``.
 
 GEDCOM's own form for an unnamed person is the surname alone, which
 ``write_gedcom`` already emits when the given part is absent; a placeholder
-was merely truthy. Presentation only (section 119.2):
+was merely truthy. Presentation only (section 120.2):
 
 - ``Person.display_name`` is deliberately NOT changed. The verdict stable
   key is built from display names, so changing it would silently invalidate
-  every stored verdict (section 119.3).
+  every stored verdict (section 120.3).
 - The CSV ``given_name`` column is deliberately NOT changed: it reports what
   the row states, and the placeholder is what the row states.
 

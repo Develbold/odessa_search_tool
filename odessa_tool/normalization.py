@@ -73,7 +73,7 @@ def is_placeholder_name_cell(cell: str | None) -> bool:
     (``registers``) must refuse the identical vocabulary, and they import
     each other only at function scope. Keeping one definition here is what
     stops them drifting: the register parser accepted ``?`` as a name for
-    as long as they each owned a copy (docs/open_tasks.md section 119).
+    as long as they each owned a copy (docs/open_tasks.md section 120).
     """
     if cell is None:
         return False

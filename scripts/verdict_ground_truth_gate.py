@@ -218,7 +218,7 @@ class GateResult:
     # report.
     incorrects: list = field(default_factory=list)
     recall_details: list = field(default_factory=list)
-    # Stable-key ambiguity (section 119): export facts that share one verdict
+    # Stable-key ambiguity (section 120): export facts that share one verdict
     # stable key, so the verdict resolved through that key names more than one
     # fact and which one wins is export-order dependent. Reported, never acted
     # on -- see ``census_stable_key_ambiguity``.
@@ -394,7 +394,7 @@ def census_stable_key_ambiguity(export) -> tuple[dict, dict]:
     ``correct_lost`` and red the floor gate on an ambiguity nobody has been
     shown yet.  What changes is only that the ambiguity is now counted and
     reported, so a ``incorrect_reported`` movement can be checked against it
-    (docs/open_tasks.md section 119; section 117.3's "five facts share one
+    (docs/open_tasks.md section 120; section 118.3's "five facts share one
     stable key" is this shape).
 
     Returns ``(by_stable_key, census)`` where census is counts-only::
@@ -467,7 +467,7 @@ def evaluate_gate(
     fresh_facts = build_export_facts(fresh_export)
     # stable_key -> FactEntry over the fresh export, so a verdict recorded
     # against a shifted fact_id still resolves to the same content. The census
-    # records where that map is ambiguous without changing it (section 119).
+    # records where that map is ambiguous without changing it (section 120).
     fresh_by_stable_key, ambiguity = census_stable_key_ambiguity(fresh_export)
 
     result = GateResult()
@@ -648,7 +648,7 @@ def format_report_json(
         "counts": result.as_counts(),
         # Deliberately OUTSIDE "counts": that dict is pinned against the
         # golden baseline and must not grow (the write_run_summary
-        # precedent). Counts and kinds only (section 119).
+        # precedent). Counts and kinds only (section 120).
         "stable_key_ambiguity": {
             "ambiguous_keys": result.ambiguous_keys,
             "ambiguous_facts": result.ambiguous_facts,

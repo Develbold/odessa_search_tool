@@ -671,10 +671,10 @@ def write_gedcom(
         # A placeholder given name states that the person was never named --
         # a stillbirth row writes the child's own name column that way -- so
         # the given part is absent for rendering and the surname-only form
-        # below is the right GEDCOM shape. Presentation only (section 119.2):
+        # below is the right GEDCOM shape. Presentation only (section 120.2):
         # the person keeps their node and every fact (INV-03), and
         # ``display_name`` is deliberately left alone because the verdict
-        # stable key is built from it (section 119.3).
+        # stable key is built from it (section 120.3).
         g_esc = (
             "" if is_placeholder_name_cell(person.primary_given)
             else _escape(person.primary_given)
