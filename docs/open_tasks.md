@@ -13577,6 +13577,10 @@ gitignored operator state.
 
 ### 118.1 The whole count swing is one gen-3 ancestor couple, and the edge is reviewed-correct
 
+> **Superseded in part -- see 117.8 (2026-12-22):** the edge measures PRESENT in a
+> clean zero-miss replay at `main`, and the flip's mechanism is now pinned to two
+> code sites. The nine-run table below stands as recorded.
+
 Nine canonical runs, each the operator's live crawl writing to the results dir.
 "gen-3 edge" is the parent-child edge from a gen-3 couple to the subject's
 gen-2 ancestor:
@@ -13632,6 +13636,11 @@ document names them), so one additional ancestor generation multiplies the
 closure by ~4.7x with no knob to size it.
 
 ### 118.2 The cache-only replay harness under-reaches the live run at the same commit
+
+> **Does not reproduce -- see 117.8 (2026-12-22):** re-measured at the same commit,
+> the replay reaches 806 documents and exports 850 closure individuals, so the
+> "under-reaches" conclusion inverts. The methodological warning survives and
+> sharpens; the figures below do not reproduce.
 
 Measured at HEAD (`dc99a5f`), `scripts/reexport_cache_only.py` with
 `--max-tree-search-depth 1 --max-generations 5 --max-requests 5000
@@ -13817,6 +13826,93 @@ that the refusal is DEBUG-only while it changes a tie-break outcome.
 - 118.5's family-fragmentation half is a judgement about export shape, not a
   demonstrated data error. The migrated death **is** a regression against a
   contract section 116 already records.
+
+### 117.8 Addendum (2026-12-22): the edge measures present on a clean cache, and the flip's mechanism is pinned
+
+Re-measurement of 117.1 and 117.2 at `main`. Counts, years, bound names, code
+sites and field names only; no subject, person, place, URL or document text
+(INV-05).
+
+**How the clean replay was obtained.** 117.2's zero-miss replay is no longer
+reachable: the same invocation now aborts on the first cache miss. The misses
+are all POST search queries -- 9 distinct search strings across 16 categories,
+144 entries, zero document fetches -- for collateral subjects no earlier live
+run ever searched, so no live run ever issued those queries and the cache has no
+answer. `scripts/warm_cache_misses.py` healed all 144 through the polite session
+in one round (healed=144, http_error=0, network_failed=0), after which the
+replay completes clean.
+
+| | 117.2 as recorded | degraded (`--on-miss empty404`) | **clean (`--on-miss abort`)** |
+| --- | ---: | ---: | ---: |
+| cache hits | 12,323 | 12,230 | **12,375** |
+| cache misses | 0 | 144 (synthetic 404s) | **0** |
+| live requests | 0 | 0 | 0 |
+| `degraded` | false | true | **false** |
+| review documents | 802 | 805 | **806** |
+| base graph individuals | 4,510 | 4,556 | **4,556** |
+| blood relatives | 83 | 356 | **356** |
+| closure `.ged` individuals | 189 | 850 | **850** |
+| ancestors | 6 | 8 | **8** |
+| gen-3 edge | absent | present | **present** |
+
+**The warming was inert.** Clean against degraded: zero stable-id difference in
+the closure (829 both ways), identical 4,556 individuals and 4,397 distinct
+stable ids, identical 241-person searched sets, and a three-line difference in
+`NOTE` count. For these 9 collateral subjects "no answer" and the real answer
+produce the same graph, so the degraded figures were already sound.
+
+**117.1 measures closed at this commit.** The edge is present in a clean
+zero-miss replay, including with the exact person content that produced the
+edge-absent shape at the older commit (same stable id, same 1864 death). One
+commit-pinned clean sample, not a re-run of the nine.
+
+**117.2's conclusion inverts.** The instrument reaches 806 of the live run's
+documents and exports 850 where 117.2 recorded 189. The methodological warning
+survives in sharper form: the replay's *reachable set* is itself cache-dependent,
+so a richer cache can move or break a replay rather than stabilise it. The
+recipe that fixes it is iterative warming to convergence -- one round sufficed
+here -- and section 116's acceptance census is still owed a re-read against a
+converged replay.
+
+**The flip's mechanism, pinned.** 117.1 records that "nothing in the run logs
+explains the difference". Two runs at one older commit (identical tool-sha,
+identical parameters, differing only in cache state: 32 live requests against 0)
+reproduce the flip and locate it. Their logs are byte-identical for 66 lines and
+diverge inside the fourth person's search, on the same six documents:
+
+1. `_resolve_mother_cell` rule 2 (`odessa_tool/crawl.py`) fires in the
+   edge-absent run: `graph.parents_of(father_id)` already holds a person whose
+   identity key matches the mother cell, so the cell is withheld as the father's
+   own mother (the child's grandmother).
+2. That sets `mother_withhold_reason`, which the guard in the parent-pair split
+   path (`odessa_tool/crawl.py`, the `primary_child_suffix is None and ...`
+   condition) uses to suppress the split -- by design: a withheld parent cell
+   must never drive a parent-conflict split. The same flag gates five linking
+   paths.
+3. No split, so no pair-specific identity, so the gen-3 couple never attaches:
+   6 ancestors instead of 8.
+
+Predicate counts across the three runs -- grandmother withholds 6 / 8 / 6 and
+parent-pair splits on the deciding register document 2 / 0 / 3 (older-commit
+edge-present, older-commit edge-absent, clean replay at `main`) -- track the
+edge state exactly.
+
+Ruled out for that pair, each measured: documents not fetched (all four evidence
+documents returned `ok`, including the register stating the attachment row with
+both parent cells); search order (identical for the first 170 of 227/232
+searches); the per-person document set (identical six); budget (0 live requests,
+budget never approached); and hash-order instability (`parents_of` is
+`sorted(set(...))`, the couple-partner helper uses insertion-ordered dicts).
+
+**What this addendum does not claim.** The root trigger for the older commit's
+divergence is still open: with 66 identical log lines the differing input is
+unlogged accumulated state, and it is not pinned. The differing stable ids and
+the 1864 death on the gen-3 ancestor are *downstream* of the divergence (both
+appear only after log line 2670, the divergence is at line 67), not its cause --
+a first reading had that backwards. 117.1's nine-run table still carries no
+commit per run, and the runs span a range in which the identity and family
+fusion behaviour changed, so it cannot be read as nine samples of one system.
+117.3 through 117.6 are untouched by this addendum.
 
 ## 118. Backlog (finding): one outlier sibling birth year withholds a correct parent-child edge -- `max(sibling_years)` is not outlier-robust (2026-12-22)
 
