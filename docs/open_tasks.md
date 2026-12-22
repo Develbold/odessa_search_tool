@@ -14056,7 +14056,7 @@ exports. Measured on a clean zero-miss replay before and after:
 one, `register_candidates` takes no config, and a cell that states no name is
 not a policy choice. Flag this if the milestone posture should win instead.
 
-### 119.2 The surviving placeholder node is a different case, and should stay (OPEN, presentation only)
+### 119.2 The surviving placeholder node is a different case, and should stay (FIXED, presentation only)
 
 One placeholder-named node survives the fix and should. It comes from a death
 register row whose remarks record a stillbirth and a lifespan in hours, and
@@ -14066,10 +14066,21 @@ who this was" -- the opposite of 119.1, where minting a person fabricates one
 from absent data. Blanket-guarding the subject column would delete a real
 infant (INV-03's whole posture).
 
-What is wrong is only the **display name**: the export writes the placeholder
-as a given name. GEDCOM's own convention for an unnamed person is to omit
-`NAME` or to write the surname alone. Undesigned; a presentation change, not
-an identity one, and it must not reach the subject-column minting rule.
+What was wrong is only the **display name**: the export wrote the placeholder
+as a given name. GEDCOM's form for an unnamed person is the surname alone,
+which `write_gedcom` already emitted when the given part was absent -- a
+placeholder was merely truthy. The given part is now treated as absent when
+it is one, so that existing branch handles it.
+
+Two surfaces are deliberately **not** changed, and must stay that way:
+
+- `Person.display_name` -- the verdict stable key is built from it (119.3),
+  so changing it would silently invalidate every stored verdict.
+- the CSV `given_name` column -- it reports what the row states, and the
+  placeholder is what the row states.
+
+The minting rule for the subject column is untouched: this is a rendering
+change, and an unnamed person keeps their node and every fact (INV-03).
 
 ### 119.3 The verdict stable key names more than one fact (CENSUSED, not fixed)
 
@@ -14155,8 +14166,8 @@ Ordering, after measurement revised it twice:
 1. **119.3** -- a verdict silently binding to the wrong edge is a correctness
    problem in the instrument used to judge correctness, and it sits under two
    open findings.
-2. **119.1** -- done. Small and local; its real harm was the two placeholder
-   nodes that had been linked into families as spouses.
+2. **119.1 and 119.2** -- done. Small and local; 119.1's real harm was the
+   two placeholder nodes that had been linked into families as spouses.
 3. **119.4** -- the genuine design tension, biggest change, least urgent now
    that the fourteen-record group is gone.
 
